@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import cytoscape from 'cytoscape'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import './Topology.css'
-import { getNsColor } from './utils'
+import { NS_COLORS } from './utils'
 import { DonutChart } from './components/DonutChart'
+import { Icon } from './components/Icon'
 
 interface TopologyNode {
   id: string
@@ -17,6 +17,9 @@ interface TopologyNode {
   capacity?: Record<string, string>
   ready?: boolean
   ports?: string | null
+  service_type?: string | null
+  node_ports?: number[] | null
+  external_ips?: string[] | null
 }
 
 interface TopologyEdge {
@@ -31,937 +34,717 @@ interface TopologyProps {
   edges: TopologyEdge[]
 }
 
+type EdgeKind = 'service' | 'overlay' | 'bgp'
+
+interface EdgedTopologyEdge extends TopologyEdge {
+  kind: EdgeKind
+}
+
+interface EdgePath {
+  id: string
+  kind: EdgeKind
+  d: string
+}
+
+interface InspectorInfo {
+  kind: string
+  title: string
+  chips: string[]
+}
+
+interface ServiceExposure {
+  label: string
+  title: string
+  type: string
+  nodePorts: number[]
+  externalIps: string[]
+}
+
 // ─── Color palette ──────────────────────────────────────────────
 const COLORS = {
   master: '#EC4899',
-  masterBg: 'rgba(236, 72, 153, 0.08)',
-  masterBorder: 'rgba(236, 72, 153, 0.4)',
   worker: '#3B82F6',
-  workerBg: 'rgba(59, 130, 246, 0.06)',
-  workerBorder: 'rgba(59, 130, 246, 0.3)',
   service: '#8B5CF6',
-  serviceBg: 'rgba(139, 92, 246, 0.12)',
-  selection: '#FCD34D',
-  edgeDefault: 'rgba(148, 163, 184, 0.35)',
+  danger: '#EF4444',
+} as const
+
+// Keep the canonical namespace colors, then spread other namespaces over
+// distinct hues so pods from different namespaces stay visually grouped.
+const NS_FALLBACK_PALETTE = [
+  '#6366F1',
+  '#0EA5E9',
+  '#14B8A6',
+  '#F59E0B',
+  '#F472B6',
+  '#A3E635',
+  '#FB7185',
+  '#38BDF8',
+  '#C084FC',
+  '#FB923C',
+]
+
+function getNamespaceColor(ns?: string): string {
+  if (!ns) return '#6366F1'
+  if (NS_COLORS[ns]) return NS_COLORS[ns]
+  let hash = 0
+  for (let i = 0; i < ns.length; i++) {
+    hash = (hash * 31 + ns.charCodeAt(i)) >>> 0
+  }
+  return NS_FALLBACK_PALETTE[hash % NS_FALLBACK_PALETTE.length]
 }
 
-// ─── Style helper types ──────────────────────────────────────────
-type EleStyle = Record<string, string | number | boolean | ((ele: cytoscape.NodeSingular) => string | number)>
+function cx(...classes: Array<string | false | null | undefined>): string {
+  return classes.filter(Boolean).join(' ')
+}
 
-const getNamespaceColor = (ns?: string): string =>
-  getNsColor(ns || '')
+function classifyEdge(edge: TopologyEdge, nodesById: Map<string, TopologyNode>): EdgeKind {
+  if (edge.label === 'BGP') return 'bgp'
+  if (edge.label === 'Overlay') return 'overlay'
+  const sourceType = nodesById.get(edge.source)?.type
+  const targetType = nodesById.get(edge.target)?.type
+  if (sourceType === 'node' && targetType === 'node') return 'overlay'
+  if (edge.source.startsWith('bgp:') || edge.target.startsWith('bgp:')) return 'bgp'
+  return 'service'
+}
 
-/** Inline SVG icon components to avoid extra dependencies */
-const ZoomInIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="11" cy="11" r="8" />
-    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    <line x1="11" y1="8" x2="11" y2="14" />
-    <line x1="8" y1="11" x2="14" y2="11" />
-  </svg>
-)
+function getServiceExposure(node: TopologyNode): ServiceExposure | null {
+  const type = (node.service_type || 'ClusterIP').trim()
+  const normalized = type.toLowerCase()
+  const nodePorts = (node.node_ports || []).filter((port): port is number => typeof port === 'number')
+  const externalIps = (node.external_ips || []).filter((ip): ip is string => Boolean(ip))
 
-const ZoomOutIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="11" cy="11" r="8" />
-    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    <line x1="8" y1="11" x2="14" y2="11" />
-  </svg>
-)
+  if (normalized === 'nodeport') {
+    const portLabel = nodePorts.length > 1
+      ? `${nodePorts[0]}+${nodePorts.length - 1}`
+      : nodePorts.length === 1
+        ? String(nodePorts[0])
+        : ''
+    return {
+      label: portLabel ? `NP ${portLabel}` : 'NODEPORT',
+      title: nodePorts.length > 0 ? `NodePort ${nodePorts.join(', ')}` : 'NodePort service',
+      type: 'NodePort',
+      nodePorts,
+      externalIps,
+    }
+  }
 
-const FitIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="15 3 21 3 21 9" />
-    <polyline points="9 21 3 21 3 15" />
-    <line x1="21" y1="3" x2="14" y2="10" />
-    <line x1="3" y1="21" x2="10" y2="14" />
-  </svg>
-)
+  if (normalized === 'loadbalancer') {
+    return {
+      label: 'LB',
+      title: externalIps.length > 0 ? `LoadBalancer ${externalIps.join(', ')}` : 'LoadBalancer service',
+      type: 'LoadBalancer',
+      nodePorts,
+      externalIps,
+    }
+  }
+
+  if (normalized === 'externalname') {
+    return {
+      label: 'EXT',
+      title: 'ExternalName service',
+      type: 'ExternalName',
+      nodePorts,
+      externalIps,
+    }
+  }
+
+  return null
+}
+
+function roundCoord(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
+function buildEdgePath(sourceRect: DOMRect, targetRect: DOMRect, canvasRect: DOMRect): string {
+  const source = {
+    left: sourceRect.left - canvasRect.left,
+    right: sourceRect.right - canvasRect.left,
+    top: sourceRect.top - canvasRect.top,
+    bottom: sourceRect.bottom - canvasRect.top,
+  }
+  const target = {
+    left: targetRect.left - canvasRect.left,
+    right: targetRect.right - canvasRect.left,
+    top: targetRect.top - canvasRect.top,
+    bottom: targetRect.bottom - canvasRect.top,
+  }
+  const sourceCx = (source.left + source.right) / 2
+  const sourceCy = (source.top + source.bottom) / 2
+  const targetCx = (target.left + target.right) / 2
+  const targetCy = (target.top + target.bottom) / 2
+  const dx = targetCx - sourceCx
+  const dy = targetCy - sourceCy
+
+  // Horizontal connection: pods/services sit in columns on desktop.
+  if (Math.abs(dx) >= Math.abs(dy) * 0.75) {
+    const goingRight = dx >= 0
+    const sx = goingRight ? source.right : source.left
+    const tx = goingRight ? target.left : target.right
+    const sy = sourceCy
+    const ty = targetCy
+    const span = Math.max(24, Math.abs(tx - sx))
+    const bend = Math.min(180, span * 0.45)
+    const dir = goingRight ? 1 : -1
+    return `M ${roundCoord(sx)} ${roundCoord(sy)} C ${roundCoord(sx + dir * bend)} ${roundCoord(sy)}, ${roundCoord(tx - dir * bend)} ${roundCoord(ty)}, ${roundCoord(tx)} ${roundCoord(ty)}`
+  }
+
+  // Vertical connection: used on narrow screens where panes stack.
+  const goingDown = dy >= 0
+  const sx = sourceCx
+  const tx = targetCx
+  const sy = goingDown ? source.bottom : source.top
+  const ty = goingDown ? target.top : target.bottom
+  const span = Math.max(20, Math.abs(ty - sy))
+  const bend = Math.min(140, span * 0.45)
+  const dir = goingDown ? 1 : -1
+  return `M ${roundCoord(sx)} ${roundCoord(sy)} C ${roundCoord(sx)} ${roundCoord(sy + dir * bend)}, ${roundCoord(tx)} ${roundCoord(ty - dir * bend)}, ${roundCoord(tx)} ${roundCoord(ty)}`
+}
+
+interface PodChipProps {
+  pod: TopologyNode
+  parentId?: string
+  color: string
+  selected: boolean
+  focused: boolean
+  dimmed: boolean
+  exposed?: boolean
+  exposureTitle?: string
+  onSelect: (id: string) => void
+  onHover: (id: string) => void
+  onLeave: (id: string, fallback?: string | null) => void
+}
+
+function PodChip({ pod, parentId, color, selected, focused, dimmed, exposed = false, exposureTitle, onSelect, onHover, onLeave }: PodChipProps) {
+  const meta = pod.ip || pod.namespace || 'no IP'
+  const tooltip = [pod.name, pod.namespace, pod.ip, pod.node_name, pod.ports, exposureTitle]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <button
+      type="button"
+      className={cx(
+        'topology-pod-chip',
+        exposed && 'has-exposure',
+        selected && 'is-selected',
+        focused && 'is-focused',
+        dimmed && 'is-dimmed',
+      )}
+      data-topology-id={pod.id}
+      title={tooltip}
+      aria-pressed={selected}
+      aria-label={`Pod ${pod.name}${pod.namespace ? ` in ${pod.namespace}` : ''}${pod.ip ? `, IP ${pod.ip}` : ''}${exposed && exposureTitle ? `, exposed through ${exposureTitle}` : ''}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onSelect(pod.id)
+      }}
+      onMouseEnter={() => onHover(pod.id)}
+      onMouseLeave={() => onLeave(pod.id, parentId ?? null)}
+      onFocus={() => onHover(pod.id)}
+      onBlur={() => onLeave(pod.id, null)}
+    >
+      <span className="topology-pod-dot" style={{ backgroundColor: color }} aria-hidden="true" />
+      <span className="topology-pod-text">
+        <span className="topology-pod-name">{pod.name}</span>
+        <span className="topology-pod-meta">{meta}</span>
+      </span>
+      {exposed && (
+        <span className="topology-pod-exposed" title={exposureTitle} aria-hidden="true">PORT</span>
+      )}
+    </button>
+  )
+}
+
+interface ServiceItemProps {
+  node: TopologyNode
+  kind: 'service' | 'bgp'
+  count?: number
+  exposure?: ServiceExposure | null
+  selected: boolean
+  focused: boolean
+  dimmed: boolean
+  onSelect: (id: string) => void
+  onHover: (id: string) => void
+  onLeave: (id: string, fallback?: string | null) => void
+}
+
+function ServiceItem({ node, kind, count, exposure, selected, focused, dimmed, onSelect, onHover, onLeave }: ServiceItemProps) {
+  const isBgp = kind === 'bgp'
+  const displayName = isBgp ? node.name.replace(/^BGP\s+/i, '') : node.name
+  const countText = typeof count === 'number'
+    ? isBgp
+      ? `${count} peer link${count === 1 ? '' : 's'}`
+      : `${count} connected pod${count === 1 ? '' : 's'}`
+    : null
+  const tooltip = [node.name, node.namespace, node.ip, node.ports, countText, exposure?.title]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <button
+      type="button"
+      className={cx(
+        'topology-service-item',
+        isBgp && 'topology-service-item--bgp',
+        exposure && 'has-exposure',
+        selected && 'is-selected',
+        focused && 'is-focused',
+        dimmed && 'is-dimmed',
+      )}
+      data-topology-id={node.id}
+      title={tooltip}
+      aria-pressed={selected}
+      aria-label={`${isBgp ? 'BGP peer' : 'Service'} ${node.name}${exposure ? `, ${exposure.title}` : ''}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onSelect(node.id)
+      }}
+      onMouseEnter={() => onHover(node.id)}
+      onMouseLeave={() => onLeave(node.id, null)}
+      onFocus={() => onHover(node.id)}
+      onBlur={() => onLeave(node.id, null)}
+    >
+      <span className="topology-service-dot" aria-hidden="true" />
+      <span className="topology-service-name">{displayName}</span>
+      {exposure && (
+        <span className="topology-service-exposure" title={exposure.title}>{exposure.label}</span>
+      )}
+      {typeof count === 'number' && count > 0 && (
+        <span className="topology-service-count" aria-hidden="true">{count}</span>
+      )}
+    </button>
+  )
+}
 
 export function Topology({ nodes, edges }: TopologyProps) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const toastRef = useRef<HTMLDivElement>(null)
-  const cyRef = useRef<cytoscape.Core | null>(null)
-  const [focusedNodeIdx, setFocusedNodeIdx] = useState(-1)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [collapsedNamespaces, setCollapsedNamespaces] = useState<Set<string>>(() => new Set())
+  const [edgePaths, setEdgePaths] = useState<EdgePath[]>([])
+  const markerPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
 
-  const clusterNodes = nodes.filter(n => n.type === 'node')
-  const masterNodes = clusterNodes.filter(n => n.role === 'master')
-  const workerNodes = clusterNodes.filter(n => n.role === 'worker')
-  const podNodes = nodes.filter(n => n.type === 'pod')
-  const serviceNodes = nodes.filter(n => n.type === 'service')
-  const offlineNodes = clusterNodes.filter(n => n.ready === false)
+  // ── Derived collections ────────────────────────────────────────
+  const nodesById = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes])
 
-  // ── Zoom helpers ──────────────────────────────────────────────
-  const handleZoomIn = useCallback(() => {
-    const cy = cyRef.current
-    if (!cy) return
-    cy.zoom(cy.zoom() * 1.3)
-    cy.center()
-  }, [])
+  const clusterNodes = useMemo(() => nodes
+    .filter(node => node.type === 'node')
+    .sort((a, b) => {
+      const roleOrder = (a.role === 'master' ? 0 : 1) - (b.role === 'master' ? 0 : 1)
+      if (roleOrder !== 0) return roleOrder
+      return a.name.localeCompare(b.name)
+    }), [nodes])
 
-  const handleZoomOut = useCallback(() => {
-    const cy = cyRef.current
-    if (!cy) return
-    cy.zoom(cy.zoom() * 0.75)
-    cy.center()
-  }, [])
+  const podNodes = useMemo(() => nodes
+    .filter(node => node.type === 'pod')
+    .sort((a, b) =>
+      (a.namespace || '').localeCompare(b.namespace || '') || a.name.localeCompare(b.name)
+    ), [nodes])
 
-  const handleFit = useCallback(() => {
-    const cy = cyRef.current
-    if (!cy) return
-    cy.fit(undefined, 30)
-  }, [])
+  const serviceNodes = useMemo(() => nodes
+    .filter(node => node.type === 'service' && !node.id.startsWith('bgp:'))
+    .sort((a, b) =>
+      (a.namespace || '').localeCompare(b.namespace || '') || a.name.localeCompare(b.name)
+    ), [nodes])
+
+  const serviceExposureById = useMemo(() => {
+    const map = new Map<string, ServiceExposure>()
+    for (const service of serviceNodes) {
+      const exposure = getServiceExposure(service)
+      if (exposure) map.set(service.id, exposure)
+    }
+    return map
+  }, [serviceNodes])
+
+  const bgpPeers = useMemo(() => nodes
+    .filter(node => node.type === 'service' && node.id.startsWith('bgp:'))
+    .sort((a, b) => a.name.localeCompare(b.name)), [nodes])
+
+  const masterNodes = useMemo(() => clusterNodes.filter(node => node.role === 'master'), [clusterNodes])
+  const workerNodes = useMemo(() => clusterNodes.filter(node => node.role === 'worker'), [clusterNodes])
+  const offlineNodes = useMemo(() => clusterNodes.filter(node => node.ready === false), [clusterNodes])
+
+  const { podsByNodeName, orphanPods } = useMemo(() => {
+    const validNodeNames = new Set(clusterNodes.map(node => node.name))
+    const byNode = new Map<string, TopologyNode[]>()
+    const orphans: TopologyNode[] = []
+    for (const pod of podNodes) {
+      if (pod.node_name && validNodeNames.has(pod.node_name)) {
+        const list = byNode.get(pod.node_name) ?? []
+        list.push(pod)
+        byNode.set(pod.node_name, list)
+      } else {
+        orphans.push(pod)
+      }
+    }
+    return { podsByNodeName: byNode, orphanPods: orphans }
+  }, [podNodes, clusterNodes])
+
+  const serviceGroups = useMemo(() => {
+    const grouped = new Map<string, TopologyNode[]>()
+    for (const service of serviceNodes) {
+      const namespace = service.namespace || 'unknown'
+      const list = grouped.get(namespace) ?? []
+      list.push(service)
+      grouped.set(namespace, list)
+    }
+    return Array.from(grouped.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([namespace, services]) => ({ namespace, services }))
+  }, [serviceNodes])
+
+  const serviceNamespaceById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const group of serviceGroups) {
+      for (const service of group.services) map.set(service.id, group.namespace)
+    }
+    return map
+  }, [serviceGroups])
+
+  const edgesWithKind = useMemo<EdgedTopologyEdge[]>(
+    () => edges.map(edge => ({ ...edge, kind: classifyEdge(edge, nodesById) })),
+    [edges, nodesById],
+  )
+
+  const edgeCounts = useMemo(() => {
+    const counts = { service: 0, overlay: 0, bgp: 0 }
+    for (const edge of edgesWithKind) counts[edge.kind]++
+    return counts
+  }, [edgesWithKind])
+
+  const servicePodCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const edge of edgesWithKind) {
+      if (edge.kind !== 'service') continue
+      const source = nodesById.get(edge.source)
+      const target = nodesById.get(edge.target)
+      if (source?.type === 'pod' && target?.type === 'service') {
+        counts[edge.target] = (counts[edge.target] || 0) + 1
+      } else if (target?.type === 'pod' && source?.type === 'service') {
+        counts[edge.source] = (counts[edge.source] || 0) + 1
+      }
+    }
+    return counts
+  }, [edgesWithKind, nodesById])
+
+  const bgpPeerCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const edge of edgesWithKind) {
+      if (edge.kind !== 'bgp') continue
+      if (edge.target.startsWith('bgp:')) {
+        counts[edge.target] = (counts[edge.target] || 0) + 1
+      } else if (edge.source.startsWith('bgp:')) {
+        counts[edge.source] = (counts[edge.source] || 0) + 1
+      }
+    }
+    return counts
+  }, [edgesWithKind])
+
+  const podExposures = useMemo(() => {
+    const map = new Map<string, Array<{ serviceName: string; exposure: ServiceExposure }>>()
+    for (const edge of edgesWithKind) {
+      if (edge.kind !== 'service') continue
+      const source = nodesById.get(edge.source)
+      const target = nodesById.get(edge.target)
+      const pod = source?.type === 'pod' ? source : target?.type === 'pod' ? target : null
+      const service = source?.type === 'service' ? source : target?.type === 'service' ? target : null
+      if (!pod || !service) continue
+      const exposure = serviceExposureById.get(service.id)
+      if (!exposure) continue
+      const list = map.get(pod.id) ?? []
+      if (!list.some(item => item.serviceName === service.name)) {
+        list.push({ serviceName: service.name, exposure })
+      }
+      map.set(pod.id, list)
+    }
+    return map
+  }, [edgesWithKind, nodesById, serviceExposureById])
+
+  const getPodExposureTitle = (podId: string): string | undefined => {
+    const exposures = podExposures.get(podId)
+    if (!exposures?.length) return undefined
+    return exposures.map(item => `${item.serviceName} (${item.exposure.title})`).join(' · ')
+  }
+
+  const namespaceCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const pod of podNodes) {
+      const namespace = pod.namespace || 'unknown'
+      counts[namespace] = (counts[namespace] || 0) + 1
+    }
+    return counts
+  }, [podNodes])
+
+  const namespaceLegend = useMemo(
+    () => Object.entries(namespaceCounts).sort(([a], [b]) => a.localeCompare(b)),
+    [namespaceCounts],
+  )
+
+  // ── Focus / related-highlight state ───────────────────────────
+  const focusId = hoveredId && nodesById.has(hoveredId)
+    ? hoveredId
+    : selectedId && nodesById.has(selectedId)
+      ? selectedId
+      : null
+
+  const focusState = useMemo(() => {
+    if (!focusId) return { activeEdgeIds: null as Set<string> | null, relatedIds: null as Set<string> | null }
+    const activeEdgeIds = new Set<string>()
+    const relatedIds = new Set<string>([focusId])
+    const focusedNode = nodesById.get(focusId)
+    const isClusterNode = focusedNode?.type === 'node'
+
+    let focusedPodIds: Set<string> | null = null
+    if (isClusterNode && focusedNode) {
+      focusedPodIds = new Set((podsByNodeName.get(focusedNode.name) ?? []).map(pod => pod.id))
+      focusedPodIds.forEach(id => relatedIds.add(id))
+    }
+
+    for (const edge of edgesWithKind) {
+      const hit = isClusterNode
+        ? edge.source === focusId ||
+          edge.target === focusId ||
+          Boolean(focusedPodIds?.has(edge.source)) ||
+          Boolean(focusedPodIds?.has(edge.target))
+        : edge.source === focusId || edge.target === focusId
+
+      if (hit) {
+        activeEdgeIds.add(edge.id)
+        relatedIds.add(edge.source)
+        relatedIds.add(edge.target)
+      }
+    }
+
+    return { activeEdgeIds, relatedIds }
+  }, [focusId, nodesById, podsByNodeName, edgesWithKind])
+
+  const relatedIds = focusState.relatedIds
+
+  // ── Selected item details shown in the toolbar ────────────────
+  const selectedInfo = useMemo<InspectorInfo | null>(() => {
+    if (!selectedId) return null
+    const item = nodesById.get(selectedId)
+    if (!item) return null
+    const chips: string[] = []
+
+    if (item.type === 'node') {
+      const nodePods = podsByNodeName.get(item.name) ?? []
+      const nodePodIds = new Set(nodePods.map(pod => pod.id))
+      let serviceLinks = 0
+      let overlayLinks = 0
+      let bgpLinks = 0
+      for (const edge of edgesWithKind) {
+        if (edge.kind === 'overlay' && (edge.source === item.id || edge.target === item.id)) {
+          overlayLinks++
+        } else if (edge.kind === 'bgp' && (edge.source === item.id || edge.target === item.id)) {
+          bgpLinks++
+        } else if (edge.kind === 'service' && (nodePodIds.has(edge.source) || nodePodIds.has(edge.target))) {
+          serviceLinks++
+        }
+      }
+      chips.push(item.role === 'master' ? 'Control plane' : 'Worker')
+      chips.push(item.ready === false ? 'Offline' : 'Ready')
+      if (item.ip) chips.push(`IP ${item.ip}`)
+      chips.push(`${nodePods.length} pod${nodePods.length === 1 ? '' : 's'}`)
+      chips.push(`${serviceLinks} service link${serviceLinks === 1 ? '' : 's'}`)
+      chips.push(`${overlayLinks} overlay link${overlayLinks === 1 ? '' : 's'}`)
+      if (bgpLinks > 0) chips.push(`${bgpLinks} BGP link${bgpLinks === 1 ? '' : 's'}`)
+      return { kind: 'Node', title: item.name, chips }
+    }
+
+    const neighborNames = Array.from(new Set(
+      edgesWithKind
+        .filter(edge => edge.source === selectedId || edge.target === selectedId)
+        .map(edge => nodesById.get(edge.source === selectedId ? edge.target : edge.source)?.name)
+        .filter((name): name is string => Boolean(name)),
+    ))
+
+    if (item.type === 'pod') {
+      if (item.namespace) chips.push(item.namespace)
+      if (item.ip) chips.push(`IP ${item.ip}`)
+      if (item.node_name) chips.push(`Node ${item.node_name}`)
+      if (item.ports) chips.push(item.ports)
+      const exposures = podExposures.get(item.id)
+      if (exposures?.length) {
+        chips.push(`Exposed via ${exposures.map(entry => `${entry.serviceName} (${entry.exposure.title})`).join(', ')}`)
+      }
+      chips.push(`${neighborNames.length} service${neighborNames.length === 1 ? '' : 's'}`)
+      if (neighborNames.length > 0) {
+        chips.push(`→ ${neighborNames.slice(0, 4).join(', ')}${neighborNames.length > 4 ? ` +${neighborNames.length - 4}` : ''}`)
+      }
+      return { kind: 'Pod', title: item.name, chips }
+    }
+
+    if (selectedId.startsWith('bgp:')) {
+      if (item.ip) chips.push(`IP ${item.ip}`)
+      chips.push(`${neighborNames.length} peer link${neighborNames.length === 1 ? '' : 's'}`)
+      if (neighborNames.length > 0) chips.push(neighborNames.join(', '))
+      return { kind: 'BGP peer', title: item.name.replace(/^BGP\s+/i, ''), chips }
+    }
+
+    if (item.namespace) chips.push(item.namespace)
+    if (item.ip) chips.push(`IP ${item.ip}`)
+    if (item.ports) chips.push(item.ports)
+    const exposure = serviceExposureById.get(item.id)
+    if (exposure) {
+      chips.push(`Type ${exposure.type}`)
+      if (exposure.nodePorts.length > 0) chips.push(`Node port ${exposure.nodePorts.join(', ')}`)
+      if (exposure.externalIps.length > 0) chips.push(`External IP ${exposure.externalIps.join(', ')}`)
+    }
+    chips.push(`${neighborNames.length} connected pod${neighborNames.length === 1 ? '' : 's'}`)
+    if (neighborNames.length > 0) {
+      chips.push(`← ${neighborNames.slice(0, 4).join(', ')}${neighborNames.length > 4 ? ` +${neighborNames.length - 4}` : ''}`)
+    }
+    return { kind: 'Service', title: item.name, chips }
+  }, [selectedId, nodesById, podsByNodeName, edgesWithKind, podExposures, serviceExposureById])
+
+  // ── Edge geometry (measured from rendered cards/chips) ────────
+  const measureEdges = useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const canvasRect = canvas.getBoundingClientRect()
+    const rendered = new Map<string, HTMLElement>()
+    canvas.querySelectorAll<HTMLElement>('[data-topology-id]').forEach(element => {
+      const id = element.dataset.topologyId
+      if (id) rendered.set(id, element)
+    })
+
+    const nextPaths: EdgePath[] = []
+    for (const edge of edgesWithKind) {
+      const sourceEl = rendered.get(edge.source)
+      const targetEl = rendered.get(edge.target)
+      if (!sourceEl || !targetEl) continue
+      const sourceRect = sourceEl.getBoundingClientRect()
+      const targetRect = targetEl.getBoundingClientRect()
+      if (sourceRect.width === 0 || sourceRect.height === 0 || targetRect.width === 0 || targetRect.height === 0) {
+        continue
+      }
+      nextPaths.push({
+        id: edge.id,
+        kind: edge.kind,
+        d: buildEdgePath(sourceRect, targetRect, canvasRect),
+      })
+    }
+
+    setEdgePaths(prev => {
+      if (
+        prev.length === nextPaths.length &&
+        prev.every((path, index) =>
+          path.id === nextPaths[index].id &&
+          path.d === nextPaths[index].d &&
+          path.kind === nextPaths[index].kind
+        )
+      ) {
+        return prev
+      }
+      return nextPaths
+    })
+  }, [edgesWithKind])
+
+  useLayoutEffect(() => {
+    measureEdges()
+    const frame = requestAnimationFrame(measureEdges)
+    return () => cancelAnimationFrame(frame)
+  }, [measureEdges, collapsedNamespaces])
 
   useEffect(() => {
-    if (!containerRef.current || nodes.length === 0) return
-
-    const clusterNodeEntries = nodes.filter(n => n.type === 'node')
-    const podEntries = nodes.filter(n => n.type === 'pod')
-    const serviceEntries = nodes.filter(n => n.type === 'service')
-
-    // ─── Pre-compute ALL positions BEFORE creating cytoscape ─────
-    type LayoutNode = TopologyNode & {
-      width: number
-      height: number
-      x: number
-      y: number
+    const canvas = canvasRef.current
+    if (!canvas) return
+    let frame = 0
+    let cancelled = false
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measureEdges)
     }
 
-    type AnchorNode = {
-      id: string
-      parent: string
-      x: number
-      y: number
+    let observer: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(schedule)
+      observer.observe(canvas)
     }
-
-    const computePositions = (containerWidth: number) => {
-      const clusterW = 520
-      const clusterMinH = 320
-      const clusterGapX = 56
-      const rowGapY = 72
-      const outerPad = 48
-      const podW = 72
-      const podH = 50
-      const podGapX = 16
-      const podGapY = 16
-      const clusterHeaderH = 72
-      const serviceW = 118
-      const serviceH = 66
-      const serviceGapX = 22
-      const serviceGapY = 24
-      const serviceAreaGap = serviceEntries.length > 0 ? 120 : 0
-      const compoundPadding = 20
-
-      const masters = clusterNodeEntries.filter(n => n.role === 'master')
-      const workers = clusterNodeEntries.filter(n => n.role === 'worker')
-      const services = serviceEntries
-
-      const podCounts = clusterNodeEntries.reduce((acc, node) => {
-        acc[node.id] = podEntries.filter(p => p.node_name === node.name).length
-        return acc
-      }, {} as Record<string, number>)
-
-      const clusterHeight = (node: TopologyNode) => {
-        const count = podCounts[node.id] || 0
-        const cols = Math.max(1, Math.floor((clusterW - 64 + podGapX) / (podW + podGapX)))
-        const rows = Math.ceil(count / cols)
-        const podAreaH = rows > 0 ? rows * podH + Math.max(0, rows - 1) * podGapY : 0
-        return Math.max(clusterMinH, clusterHeaderH + podAreaH + 40)
-      }
-
-      const rowWidth = (count: number) => Math.max(0, count * (clusterW + clusterGapX) - clusterGapX)
-      const masterRowW = rowWidth(masters.length)
-      const workerRowW = rowWidth(workers.length)
-      const clusterAreaW = Math.max(masterRowW, workerRowW, clusterW)
-      const serviceCols = services.length > 0
-        ? Math.max(1, Math.min(2, Math.floor((containerWidth * 0.28) / (serviceW + serviceGapX))))
-        : 0
-      const serviceAreaW = serviceCols > 0 ? serviceCols * serviceW + Math.max(0, serviceCols - 1) * serviceGapX : 0
-      const contentW = clusterAreaW + serviceAreaGap + serviceAreaW
-      const startX = Math.max(outerPad, (containerWidth - contentW) / 2)
-
-      const positions: Record<string, { x: number; y: number }> = {}
-      const layoutNodes: Record<string, LayoutNode> = {}
-      const anchorPositions: AnchorNode[] = []
-
-      const placeClusterRow = (row: TopologyNode[], topY: number, rowAreaW: number) => {
-        const rowStartX = startX + (clusterAreaW - rowAreaW) / 2
-        row.forEach((node, i) => {
-          const width = clusterW
-          const height = clusterHeight(node)
-          const x = rowStartX + i * (clusterW + clusterGapX) + width / 2
-          const y = topY + height / 2
-          positions[node.id] = { x, y }
-          layoutNodes[node.id] = { ...node, width, height, x, y }
-
-          const anchorX = width / 2 - compoundPadding
-          const anchorY = height / 2 - compoundPadding
-          anchorPositions.push(
-            { id: `${node.id}:anchor:tl`, parent: node.id, x: x - anchorX, y: y - anchorY },
-            { id: `${node.id}:anchor:tr`, parent: node.id, x: x + anchorX, y: y - anchorY },
-            { id: `${node.id}:anchor:br`, parent: node.id, x: x + anchorX, y: y + anchorY },
-            { id: `${node.id}:anchor:bl`, parent: node.id, x: x - anchorX, y: y + anchorY },
-          )
-        })
-      }
-
-      const masterTopY = outerPad
-      placeClusterRow(masters, masterTopY, masterRowW)
-
-      const masterRowH = masters.length > 0 ? Math.max(...masters.map(clusterHeight)) : 0
-      const workerTopY = masterTopY + masterRowH + (workers.length > 0 ? rowGapY : 0)
-      placeClusterRow(workers, workerTopY, workerRowW)
-
-      const serviceStartX = startX + clusterAreaW + serviceAreaGap
-      services.forEach((node, i) => {
-        const col = serviceCols > 0 ? i % serviceCols : 0
-        const row = serviceCols > 0 ? Math.floor(i / serviceCols) : i
-        positions[node.id] = {
-          x: serviceStartX + col * (serviceW + serviceGapX) + serviceW / 2,
-          y: outerPad + row * (serviceH + serviceGapY) + serviceH / 2,
-        }
-      })
-
-      const childPositions: Record<string, { x: number; y: number }> = {}
-      masters.concat(workers).forEach(parent => {
-        const parentLayout = layoutNodes[parent.id]
-        if (!parentLayout) return
-
-        const children = podEntries.filter(p => p.node_name === parent.name)
-        if (children.length === 0) return
-
-        const innerW = parentLayout.width - 64
-        const cols = Math.max(1, Math.floor((innerW + podGapX) / (podW + podGapX)))
-        const rows = Math.ceil(children.length / cols)
-        const gridW = cols * podW + Math.max(0, cols - 1) * podGapX
-        const gridH = rows * podH + Math.max(0, rows - 1) * podGapY
-        const podStartX = parentLayout.x - gridW / 2 + podW / 2
-        const podStartY = parentLayout.y - parentLayout.height / 2 + clusterHeaderH + Math.max(24, (parentLayout.height - clusterHeaderH - gridH) / 2) + podH / 2
-
-        children.forEach((child, idx) => {
-          const col = idx % cols
-          const row = Math.floor(idx / cols)
-          childPositions[child.id] = {
-            x: podStartX + col * (podW + podGapX),
-            y: podStartY + row * (podH + podGapY),
-          }
-        })
-      })
-
-      const orphanPods = podEntries.filter(p => !childPositions[p.id])
-      const workerRowH = workers.length > 0 ? Math.max(...workers.map(clusterHeight)) : 0
-      const orphanTopY = workerTopY + workerRowH + (orphanPods.length > 0 ? rowGapY : 0)
-      const orphanCols = Math.max(1, Math.floor(clusterAreaW / (podW + podGapX)))
-      orphanPods.forEach((pod, i) => {
-        const col = i % orphanCols
-        const row = Math.floor(i / orphanCols)
-        childPositions[pod.id] = {
-          x: startX + col * (podW + podGapX) + podW / 2,
-          y: orphanTopY + row * (podH + podGapY) + podH / 2,
-        }
-      })
-
-      return { positions, childPositions, layoutNodes, anchorPositions }
+    window.addEventListener('resize', schedule)
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) schedule()
+      }).catch(() => undefined)
     }
-
-    const containerWidth = containerRef.current.clientWidth || 1000
-    const { positions, childPositions, layoutNodes, anchorPositions } = computePositions(containerWidth)
-
-    // ─── Build elements with CORRECT positions from the start ────
-    const elements: cytoscape.ElementDefinition[] = [
-      ...clusterNodeEntries.map(node => ({
-        data: {
-          id: node.id,
-          label: node.name,
-          type: 'clusternode',
-          role: node.role,
-          ip: node.ip,
-          capacity: node.capacity,
-          ready: node.ready !== false ? 'true' : 'false',
-          width: layoutNodes[node.id]?.width || 520,
-          height: layoutNodes[node.id]?.height || 320,
-        },
-        position: positions[node.id] || { x: 0, y: 0 },
-      })),
-      ...anchorPositions.map(anchor => ({
-        data: {
-          id: anchor.id,
-          type: 'cluster-anchor',
-          parent: anchor.parent,
-        },
-        position: { x: anchor.x, y: anchor.y },
-      })),
-      ...podEntries.map(pod => ({          data: {
-              id: pod.id,
-              label: pod.name,
-              type: 'pod',
-              namespace: pod.namespace,
-              ip: pod.ip,
-              node_name: pod.node_name,
-              labels: pod.labels,
-              ports: pod.ports,
-              parent: pod.node_name ? `node:${pod.node_name}` : undefined,
-            },
-            position: childPositions[pod.id],
-      })),
-      ...serviceEntries.map(svc => ({            data: {
-              id: svc.id,
-              label: svc.name,
-              type: 'service',
-              namespace: svc.namespace,
-              ip: svc.ip,
-              ports: svc.ports,
-            },
-            position: positions[svc.id] || { x: 0, y: 0 },
-      })),
-      ...edges.map(edge => ({
-        data: {
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          ...(edge.label ? { label: edge.label } : {}),
-        },
-      })),
-    ]
-
-    const cy = cytoscape({
-      container: containerRef.current,
-      elements,
-      style: [
-        {
-          selector: 'node[type="clusternode"][role="master"][ready="true"]',
-          style: {
-            'background-color': COLORS.masterBg,
-            'background-blacken': -0.15,
-            'border-opacity': 0.7,
-            'label': (ele: cytoscape.NodeSingular) => {
-              const name = ele.data('label') || ''
-              const ip = ele.data('ip') || ''
-              return ip ? `${name}\n${ip}` : name
-            },
-            'color': COLORS.master,
-            'font-size': '13px',
-            'font-weight': '700',
-            'text-valign': 'top',
-            'text-halign': 'center',
-            'text-wrap': 'wrap',
-            'padding': '20px',
-            'shape': 'round-rectangle',
-            'text-margin-y': 4,
-            'width': 'data(width)',
-            'height': 'data(height)',
-            'z-index': 1,
-            'z-compound-depth': 'bottom',
-            'shadow-blur': 20,
-            'shadow-color': 'rgba(236, 72, 153, 0.2)',
-            'shadow-offset-x': 0,
-            'shadow-offset-y': 4,
-            'shadow-opacity': 0.6,
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="clusternode"][role="master"][ready="false"]',
-          style: {
-            'background-color': 'rgba(100, 100, 100, 0.06)',
-            'border-color': 'rgba(239, 68, 68, 0.4)',
-            'border-width': 2,
-            'border-style': 'solid',
-            'border-opacity': 0.5,
-            'label': (ele: cytoscape.NodeSingular) => {
-              const name = ele.data('label') || ''
-              return `${name}\n(OFFLINE)`
-            },
-            'color': 'rgba(239, 68, 68, 0.6)',
-            'font-size': '13px',
-            'font-weight': '700',
-            'text-valign': 'top',
-            'text-halign': 'center',
-            'text-wrap': 'wrap',
-            'padding': '20px',
-            'shape': 'round-rectangle',
-            'text-margin-y': 4,
-            'width': 'data(width)',
-            'height': 'data(height)',
-            'z-index': 1,
-            'z-compound-depth': 'bottom',
-            'opacity': 0.4,
-            'shadow-blur': 0,
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="clusternode"][role="worker"][ready="true"]',
-          style: {
-            'background-color': COLORS.workerBg,
-            'background-blacken': -0.1,
-            'border-color': COLORS.worker,
-            'border-width': 2.5,
-            'border-style': 'solid',
-            'border-opacity': 0.6,
-            'label': (ele: cytoscape.NodeSingular) => {
-              const name = ele.data('label') || ''
-              const ip = ele.data('ip') || ''
-              return ip ? `${name}\n${ip}` : name
-            },
-            'color': COLORS.worker,
-            'font-size': '13px',
-            'font-weight': '700',
-            'text-valign': 'top',
-            'text-halign': 'center',
-            'text-wrap': 'wrap',
-            'padding': '20px',
-            'shape': 'round-rectangle',
-            'text-margin-y': 4,
-            'width': 'data(width)',
-            'height': 'data(height)',
-            'z-index': 1,
-            'z-compound-depth': 'bottom',
-            'shadow-blur': 20,
-            'shadow-color': 'rgba(59, 130, 246, 0.18)',
-            'shadow-offset-x': 0,
-            'shadow-offset-y': 4,
-            'shadow-opacity': 0.6,
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="clusternode"][role="worker"][ready="false"]',
-          style: {
-            'background-color': 'rgba(100, 100, 100, 0.06)',
-            'border-color': 'rgba(239, 68, 68, 0.4)',
-            'border-width': 2,
-            'border-style': 'solid',
-            'border-opacity': 0.5,
-            'label': (ele: cytoscape.NodeSingular) => {
-              const name = ele.data('label') || ''
-              return `${name}\n(OFFLINE)`
-            },
-            'color': 'rgba(239, 68, 68, 0.6)',
-            'font-size': '13px',
-            'font-weight': '700',
-            'text-valign': 'top',
-            'text-halign': 'center',
-            'text-wrap': 'wrap',
-            'padding': '20px',
-            'shape': 'round-rectangle',
-            'text-margin-y': 4,
-            'width': 'data(width)',
-            'height': 'data(height)',
-            'z-index': 1,
-            'z-compound-depth': 'bottom',
-            'opacity': 0.4,
-            'shadow-blur': 0,
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="cluster-anchor"]',
-          style: {
-            'width': 1,
-            'height': 1,
-            'opacity': 0,
-            'events': 'no',
-            'label': '',
-            'z-index': 0,
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="pod"]',
-          style: {
-            'content': (ele: cytoscape.NodeSingular) => {
-              const label = ele.data('label') || ''
-              const ip = ele.data('ip') || ''
-              const shortName = label.length > 18 ? label.slice(0, 16) + '…' : label
-              return ip ? `${shortName}\n${ip}` : shortName
-            },
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'font-size': '8px',
-            'font-weight': '600',
-            'color': '#ffffff',
-            'text-wrap': 'wrap',
-            'text-max-width': '80px',
-            'background-color': (ele: cytoscape.NodeSingular) => getNamespaceColor(ele.data('namespace')),
-            'background-blacken': -0.2,
-            'border-width': 2,
-            'border-color': 'rgba(255, 255, 255, 0.5)',
-            'border-opacity': 0.7,
-            'shape': 'ellipse',
-            'width': '72px',
-            'height': '50px',
-            'min-zoomed-font-size': 6,
-            'z-index': 20,
-            'shadow-blur': 12,
-            'shadow-color': (ele: cytoscape.NodeSingular) => getNamespaceColor(ele.data('namespace')),
-            'shadow-offset-x': 0,
-            'shadow-offset-y': 2,
-            'shadow-opacity': 0.5,
-            'transition-property': 'background-color, border-color, border-width, shadow-blur, shadow-opacity, width, height',
-            'transition-duration': '0.25s',
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="service"]',
-          style: {
-            'content': (ele: cytoscape.NodeSingular) => {
-              const label = ele.data('label') || ''
-              const ip = ele.data('ip') || ''
-              const shortName = label.length > 14 ? label.slice(0, 12) + '…' : label
-              return ip ? `${shortName}\n${ip}` : shortName
-            },
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'font-size': '9px',
-            'font-weight': '600',
-            'color': '#ffffff',
-            'text-wrap': 'wrap',
-            'text-max-width': '90px',
-            'background-color': COLORS.service,
-            'background-blacken': -0.15,
-            'border-width': 2,
-            'border-color': 'rgba(255, 255, 255, 0.4)',
-            'border-opacity': 0.6,
-            'shape': 'round-rectangle',
-            'width': '118px',
-            'height': '66px',
-            'min-zoomed-font-size': 7,
-            'z-index': 15,
-            'shadow-blur': 12,
-            'shadow-color': 'rgba(139, 92, 246, 0.3)',
-            'shadow-offset-x': 0,
-            'shadow-offset-y': 2,
-            'shadow-opacity': 0.5,
-            'transition-property': 'background-color, border-color, border-width, shadow-blur, shadow-opacity',
-            'transition-duration': '0.25s',
-          } as EleStyle,
-        },
-        {
-          selector: 'node[type="pod"]:selected, node[type="pod"]:active, node[type="pod"]:hover',
-          style: {
-            'border-color': COLORS.selection,
-            'border-width': 3,
-            'border-opacity': 1,
-            'outline-width': 6,
-            'outline-color': COLORS.selection,
-            'outline-opacity': 0.4,
-            'shadow-blur': 20,
-            'shadow-color': COLORS.selection,
-            'shadow-opacity': 0.5,
-            'transition-property': 'border-color, border-width, shadow-blur, shadow-opacity, outline-width, outline-opacity',
-            'transition-duration': '0.2s',
-            'width': '78px',
-            'height': '56px',
-          },
-        },
-        {
-          selector: 'node[type="service"]:selected, node[type="service"]:active, node[type="service"]:hover',
-          style: {
-            'border-color': COLORS.selection,
-            'border-width': 3,
-            'border-opacity': 1,
-            'outline-width': 6,
-            'outline-color': COLORS.selection,
-            'outline-opacity': 0.4,
-            'shadow-blur': 20,
-            'shadow-color': COLORS.selection,
-            'shadow-opacity': 0.5,
-            'transition-property': 'border-color, border-width, shadow-blur, shadow-opacity, outline-width, outline-opacity',
-            'transition-duration': '0.2s',
-          },
-        },
-        {
-          selector: 'node[type="clusternode"]:selected',
-          style: {
-            'border-color': COLORS.selection,
-            'border-width': 3,
-            'outline-width': 6,
-            'outline-color': COLORS.selection,
-            'outline-opacity': 0.25,
-            'shadow-blur': 30,
-            'shadow-color': COLORS.selection,
-            'shadow-opacity': 0.4,
-            'transition-property': 'border-color, border-width, shadow-blur, shadow-opacity, outline-width, outline-opacity',
-            'transition-duration': '0.2s',
-          },
-        },
-        // ── Base edge style ──
-        {
-          selector: 'edge',
-          style: {
-            'width': 1.5,
-            'line-color': COLORS.edgeDefault,
-            'target-arrow-color': COLORS.edgeDefault,
-            'target-arrow-shape': 'triangle',
-            'arrow-scale': 0.8,
-            'curve-style': 'bezier',
-            'opacity': 0.5,
-            'transition-property': 'opacity, width, line-color',
-            'transition-duration': '0.3s',
-          },
-        },
-        // ── BGP edges — dashed pink ──
-        {
-          selector: 'edge[label="BGP"]',
-          style: {
-            'width': 2.5,
-            'line-color': 'rgba(236, 72, 153, 0.55)',
-            'line-style': 'dashed',
-            'line-cap': 'round',
-            'target-arrow-shape': 'none',
-            'source-arrow-shape': 'none',
-            'opacity': 0.65,
-            'curve-style': 'bezier',
-            'transition-property': 'opacity, width, line-color, line-style',
-            'transition-duration': '0.3s',
-          },
-        },
-        // ── Overlay edges — teal dotted ──
-        {
-          selector: 'edge[label="Overlay"]',
-          style: {
-            'width': 2.5,
-            'line-color': 'rgba(6, 182, 212, 0.55)',
-            'line-style': 'dotted',
-            'line-cap': 'round',
-            'target-arrow-shape': 'none',
-            'source-arrow-shape': 'none',
-            'opacity': 0.65,
-            'curve-style': 'bezier',
-            'transition-property': 'opacity, width, line-color, line-style',
-            'transition-duration': '0.3s',
-          },
-        },
-        // ── Pod-to-service edges — amber ──
-        {
-          selector: 'edge:not([label])',
-          style: {
-            'line-color': 'rgba(251, 191, 36, 0.35)',
-            'target-arrow-color': 'rgba(251, 191, 36, 0.35)',
-            'width': 1.8,
-            'opacity': 0.5,
-            'curve-style': 'bezier',
-            'target-arrow-shape': 'triangle',
-            'arrow-scale': 0.7,
-            'transition-property': 'opacity, width, line-color, line-style',
-            'transition-duration': '0.3s',
-          },
-        },
-        // ── Selected/active edges (base) ──
-        {
-          selector: 'edge:selected, edge:active',
-          style: {
-            'width': 3.5,
-            'opacity': 1,
-            'line-style': 'solid',
-            'line-color': '#3B82F6',
-            'target-arrow-color': '#3B82F6',
-          },
-        },
-        // ── Per-type selected override colors ──
-        {
-          selector: 'edge:not([label]):selected, edge:not([label]):active',
-          style: {
-            'line-color': COLORS.selection,
-            'target-arrow-color': COLORS.selection,
-          },
-        },
-        {
-          selector: 'edge[label="BGP"]:selected, edge[label="BGP"]:active',
-          style: {
-            'line-color': '#EC4899',
-            'target-arrow-shape': 'none',
-            'source-arrow-shape': 'none',
-          },
-        },
-        {
-          selector: 'edge[label="Overlay"]:selected, edge[label="Overlay"]:active',
-          style: {
-            'line-color': '#06B6D4',
-            'target-arrow-shape': 'none',
-            'source-arrow-shape': 'none',
-          },
-        },
-        // ── Edge hover (applied when no selection) ──
-        {
-          selector: 'edge:hover',
-          style: {
-            'width': 3,
-            'opacity': 1,
-            'line-color': '#60A5FA',
-            'target-arrow-color': '#60A5FA',
-            'line-style': 'solid',
-          },
-        },
-        {
-          selector: 'edge:not([label]):hover',
-          style: {
-            'line-color': COLORS.selection,
-            'target-arrow-color': COLORS.selection,
-          },
-        },
-        {
-          selector: 'edge[label="BGP"]:hover',
-          style: {
-            'line-color': '#F472B6',
-            'line-style': 'solid',
-            'target-arrow-shape': 'none',
-            'source-arrow-shape': 'none',
-          },
-        },
-        {
-          selector: 'edge[label="Overlay"]:hover',
-          style: {
-            'line-color': '#22D3EE',
-            'line-style': 'solid',
-            'target-arrow-shape': 'none',
-            'source-arrow-shape': 'none',
-          },
-        },
-      ],
-      layout: {
-        name: 'preset',
-        fit: false,
-      } as cytoscape.PresetLayoutOptions,
-    })
-
-    cyRef.current = cy
-
-    // Fit viewport to show all nodes at correct positions
-    cy.fit(undefined, 30)
-
-    // ── ResizeObserver: re-layout on container size change ───────
-    let resizeTimer: ReturnType<typeof setTimeout> | null = null
-    const onContainerResize = () => {
-      if (resizeTimer) clearTimeout(resizeTimer)
-      resizeTimer = setTimeout(() => {
-        if (!cyRef.current || !containerRef.current) return
-        const cyi = cyRef.current
-        const w = containerRef.current.clientWidth || 1000
-        const {
-          positions: newPos,
-          childPositions: newChildPos,
-          anchorPositions: newAnchorPositions,
-        } = computePositions(w)
-        const newAnchorPos = newAnchorPositions.reduce((acc, anchor) => {
-          acc[anchor.id] = { x: anchor.x, y: anchor.y }
-          return acc
-        }, {} as Record<string, { x: number; y: number }>)
-
-        // Apply new positions to all nodes
-        cyi.nodes().forEach((n: cytoscape.NodeSingular) => {
-          const id = n.id()
-          if (newPos[id]) n.position(newPos[id])
-          if (newChildPos[id]) n.position(newChildPos[id])
-          if (newAnchorPos[id]) n.position(newAnchorPos[id])
-        })
-        cyi.fit(undefined, 30)
-      }, 200)
-    }
-    const observer = new ResizeObserver(onContainerResize)
-    observer.observe(containerRef.current)
-
-    // ── Interactivity ──
-    cy.on('mouseover', 'node[type="pod"], node[type="service"]', (event: cytoscape.EventObject) => {
-      event.target.addClass('selected')
-    })
-    cy.on('mouseout', 'node[type="pod"], node[type="service"]', (event: cytoscape.EventObject) => {
-      event.target.removeClass('selected')
-    })
-    cy.on('mouseover', 'node[type="clusternode"]', (event: cytoscape.EventObject) => {
-      event.target.addClass('selected')
-    })
-    cy.on('mouseout', 'node[type="clusternode"]', (event: cytoscape.EventObject) => {
-      event.target.removeClass('selected')
-    })
-    cy.on('mouseover', 'edge', (event: cytoscape.EventObject) => {
-      event.target.addClass('selected')
-    })
-    cy.on('mouseout', 'edge', (event: cytoscape.EventObject) => {
-      event.target.removeClass('selected')
-    })
-
-    cy.on('tap', 'node', (event: cytoscape.EventObject) => {
-      const node = event.target
-      const d = node.data()
-      const info: string[] = []
-
-      if (d.type === 'clusternode') {
-        const isOnline = d.ready !== 'false'
-        info.push(`${isOnline ? '🟢' : '🔴'}  Node: ${d.label}`)
-        if (!isOnline) info.push(`⚠️  Status: Offline`)
-        info.push(`🎯 Role: ${d.role === 'master' ? 'Control Plane (Master)' : 'Worker'}`)
-        if (d.ip) info.push(`🌐 IP: ${d.ip}`)
-        if (d.capacity) {
-          info.push(`💻 CPU: ${d.capacity.cpu || '?'}  |  RAM: ${d.capacity.memory || '?'}`)
-        }
-        const childCount = podEntries.filter(p => p.node_name === d.label).length
-        info.push(`📦 Pods: ${childCount}`)
-      } else if (d.type === 'pod') {
-        info.push(`📦 Pod: ${d.label}`)
-        if (d.namespace) info.push(`📁 Namespace: ${d.namespace}`)
-        if (d.ip) info.push(`🌐 IP: ${d.ip}`)
-        if (d.ports) info.push(`🔌 Ports: ${d.ports}`)
-        if (d.node_name) info.push(`🖥️  Node: ${d.node_name}`)
-      } else if (d.type === 'service') {
-        info.push(`🔗 Service: ${d.label}`)
-        if (d.namespace) info.push(`📁 Namespace: ${d.namespace}`)
-        if (d.ip) info.push(`🌐 Cluster IP: ${d.ip}`)
-        if (d.ports) info.push(`🔌 Ports: ${d.ports}`)
-        const connectedPods = cy.edges(`[source = "${d.id}"], [target = "${d.id}"]`).connectedNodes()
-        const podCount = connectedPods.filter((n: cytoscape.NodeSingular) => n.data('type') === 'pod').length
-        info.push(`🔌 Connected Pods: ${podCount}`)
-      }
-
-      const infoBar = toastRef.current
-      if (infoBar) {
-        infoBar.textContent = info.join('  •  ')
-        infoBar.classList.add('visible')
-        // Store timer on element via data-attr to avoid `as any` cast
-        const timerId = infoBar.getAttribute('data-hide-timer')
-        if (timerId) clearTimeout(Number(timerId))
-        const newTimerId = window.setTimeout(() => {
-          infoBar.classList.remove('visible')
-        }, 6000)
-        infoBar.setAttribute('data-hide-timer', String(newTimerId))
-      }
-    })
-
-    cy.on('dbltap', () => {
-      cy.fit(undefined, 30)
-    })
 
     return () => {
-      observer.disconnect()
-      if (resizeTimer) clearTimeout(resizeTimer)
-      if (cyRef.current) {
-        cyRef.current.destroy()
-      }
+      cancelled = true
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', schedule)
+      observer?.disconnect()
     }
-  }, [nodes, edges])
+  }, [measureEdges])
 
-  const namespaceCounts = podNodes.reduce((acc, node) => {
-    const ns = node.namespace || 'unknown'
-    acc[ns] = (acc[ns] || 0) + 1
-    return acc
-  }, {} as Record<string, number>)
+  // ── Interaction handlers ──────────────────────────────────────
+  const handleSelect = useCallback((id: string) => {
+    setSelectedId(prev => (prev === id ? null : id))
+  }, [])
 
-  const podCountByNode = podNodes.reduce((acc, pod) => {
-    const n = pod.node_name || 'unknown'
-    acc[n] = (acc[n] || 0) + 1
-    return acc
-  }, {} as Record<string, number>)
+  const handleHover = useCallback((id: string) => {
+    setHoveredId(id)
+  }, [])
 
-  // Compute health percentage for donut chart
+  const handleLeave = useCallback((id: string, fallback: string | null = null) => {
+    setHoveredId(prev => (prev === id ? fallback : prev))
+  }, [])
+
+  const clearFocus = useCallback(() => {
+    setSelectedId(null)
+    setHoveredId(null)
+  }, [])
+
+  const toggleNamespace = useCallback((namespace: string) => {
+    const willCollapse = !collapsedNamespaces.has(namespace)
+    setCollapsedNamespaces(prev => {
+      const next = new Set(prev)
+      if (next.has(namespace)) next.delete(namespace)
+      else next.add(namespace)
+      return next
+    })
+    if (willCollapse) {
+      setSelectedId(prev => (prev && serviceNamespaceById.get(prev) === namespace ? null : prev))
+      setHoveredId(prev => (prev && serviceNamespaceById.get(prev) === namespace ? null : prev))
+    }
+  }, [collapsedNamespaces, serviceNamespaceById])
+
+  // ── Stats ─────────────────────────────────────────────────────
   const totalNodeCount = clusterNodes.length
-  const healthyNodeCount = clusterNodes.filter(n => n.ready !== false).length
+  const healthyNodeCount = clusterNodes.filter(node => node.ready !== false).length
   const healthPct = totalNodeCount > 0 ? (healthyNodeCount / totalNodeCount) * 100 : 0
-
   const healthColor =
     healthPct >= 90 ? 'var(--success)' :
     healthPct >= 70 ? 'var(--warning)' :
     'var(--danger)'
 
-  // ── Keyboard navigation ──
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- array deps change each render
-  const nodeList = useMemo(() => [...podNodes, ...serviceNodes], [podNodes, serviceNodes])
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (!cyRef.current || nodeList.length === 0) return
-    const cy = cyRef.current
-
-    switch (e.key) {
-      case 'Tab': {
-        e.preventDefault()
-        const direction = e.shiftKey ? -1 : 1
-        setFocusedNodeIdx(prev => {
-          const next = (prev + direction + nodeList.length) % nodeList.length
-          // Clear all previous selections
-          cy.nodes().unselect()
-          // Select the new node
-          const targetId = nodeList[next].id
-          const node = cy.getElementById(targetId)
-          if (node.length) {
-            node.select()
-            cy.zoom(cy.zoom())
-            cy.center(node)
-            // Trigger the info toast via tap event
-            cy.emit('tap', { target: node } as never)
-          }
-          return next
-        })
-        break
-      }
-      case 'ArrowRight':
-      case 'ArrowDown': {
-        e.preventDefault()
-        setFocusedNodeIdx(prev => {
-          const next = (prev + 1) % nodeList.length
-          cy.nodes().unselect()
-          const targetId = nodeList[next].id
-          const node = cy.getElementById(targetId)
-          if (node.length) {
-            node.select()
-            cy.center(node)
-            cy.emit('tap', { target: node } as never)
-          }
-          return next
-        })
-        break
-      }
-      case 'ArrowLeft':
-      case 'ArrowUp': {
-        e.preventDefault()
-        setFocusedNodeIdx(prev => {
-          const next = (prev - 1 + nodeList.length) % nodeList.length
-          cy.nodes().unselect()
-          const targetId = nodeList[next].id
-          const node = cy.getElementById(targetId)
-          if (node.length) {
-            node.select()
-            cy.center(node)
-            cy.emit('tap', { target: node } as never)
-          }
-          return next
-        })
-        break
-      }
-      case 'Enter':
-      case ' ': {
-        e.preventDefault()
-        if (focusedNodeIdx >= 0 && focusedNodeIdx < nodeList.length) {
-          cy.nodes().unselect()
-          const targetId = nodeList[focusedNodeIdx].id
-          const node = cy.getElementById(targetId)
-          if (node.length) {
-            node.select()
-            cy.emit('tap', { target: node } as never)
-          }
-        }
-        break
-      }
-      case 'Escape': {
-        cy.nodes().unselect()
-        setFocusedNodeIdx(-1)
-        break
-      }
-    }
-  }, [nodeList, focusedNodeIdx])
+  const orphanCardRelated = orphanPods.some(pod => relatedIds?.has(pod.id))
+  const orphanCardDimmed = Boolean(focusId) && !orphanCardRelated
 
   return (
-    <div className="topology-container" role="region" aria-label="Cluster topology diagram showing nodes, pods, and services with their connections. Use Tab/Arrow keys to navigate elements."
+    <div
+      className="topology-container"
+      role="region"
       tabIndex={0}
-      onKeyDown={handleKeyDown}
+      aria-label="Cluster topology diagram showing nodes, pods, services, and their connections"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') clearFocus()
+      }}
+      onMouseLeave={() => setHoveredId(null)}
     >
-      {/* ── Polished Stats Bar (compact-bar pattern) ── */}
+      {/* ── Summary bar ─────────────────────────────────────────── */}
       <div className="topology-stats-bar">
         <div className="stat">
           <span className="stat-dot master-dot" />
           <div className="stat-content">
-            <span className="stat-value" style={{ color: '#EC4899' }}>{masterNodes.length}</span>
+            <span className="stat-value" style={{ color: COLORS.master }}>{masterNodes.length}</span>
             <span className="stat-label">Master{masterNodes.length !== 1 ? 's' : ''}</span>
           </div>
         </div>
         <div className="stat">
           <span className="stat-dot worker-dot" />
           <div className="stat-content">
-            <span className="stat-value" style={{ color: '#3B82F6' }}>{workerNodes.length}</span>
+            <span className="stat-value" style={{ color: COLORS.worker }}>{workerNodes.length}</span>
             <span className="stat-label">Worker{workerNodes.length !== 1 ? 's' : ''}</span>
           </div>
         </div>
@@ -975,7 +758,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
         <div className="stat">
           <span className="stat-dot service-dot" />
           <div className="stat-content">
-            <span className="stat-value" style={{ color: '#8B5CF6' }}>{serviceNodes.length}</span>
+            <span className="stat-value" style={{ color: COLORS.service }}>{serviceNodes.length}</span>
             <span className="stat-label">Service{serviceNodes.length !== 1 ? 's' : ''}</span>
           </div>
         </div>
@@ -987,7 +770,6 @@ export function Topology({ nodes, edges }: TopologyProps) {
           </div>
         </div>
 
-        {/* Right side: health donut + offline badge */}
         <div className="stats-actions">
           {totalNodeCount > 0 && (
             <div className="stats-health-badge" title={`${healthyNodeCount}/${totalNodeCount} nodes healthy`}>
@@ -1013,129 +795,406 @@ export function Topology({ nodes, edges }: TopologyProps) {
         </div>
       </div>
 
-      <div className="topology-graph-wrapper">
-        <div ref={containerRef} className="topology-graph" />
-        <div ref={toastRef} className="topology-toast" role="status" aria-live="polite" />
+      {/* ── Focus / inspector bar ──────────────────────────────── */}
+      <div className="topology-toolbar">
+        <div className="topology-inspector">
+          {selectedInfo ? (
+            <>
+              <span className="topology-inspector-kind">{selectedInfo.kind}</span>
+              <span className="topology-inspector-title" title={selectedInfo.title}>{selectedInfo.title}</span>
+              {selectedInfo.chips.map((chip, index) => (
+                <span key={`${chip}-${index}`} className="topology-inspector-chip" title={chip}>{chip}</span>
+              ))}
+            </>
+          ) : (
+            <span className="topology-inspector-hint">
+              Hover a pod, service, or node to preview its links. Click to lock the focus.
+            </span>
+          )}
+        </div>
+        {selectedId && (
+          <button type="button" className="topology-clear-btn" onClick={clearFocus}>
+            <Icon name="x" size={12} />
+            Clear focus
+          </button>
+        )}
+      </div>
 
-        {/* ── Zoom Controls Overlay ── */}
-        <div className="topology-zoom-controls">
-          <button
-            className="topology-zoom-btn"
-            onClick={handleZoomIn}
-            title="Zoom in"
-            aria-label="Zoom in"
-          >
-            <ZoomInIcon />
-          </button>
-          <button
-            className="topology-zoom-btn"
-            onClick={handleZoomOut}
-            title="Zoom out"
-            aria-label="Zoom out"
-          >
-            <ZoomOutIcon />
-          </button>
-          <button
-            className="topology-zoom-btn"
-            onClick={handleFit}
-            title="Fit all elements"
-            aria-label="Fit all elements"
-          >
-            <FitIcon />
-          </button>
+      {/* ── Diagram viewport ───────────────────────────────────── */}
+      <div className="topology-viewport" onMouseLeave={() => setHoveredId(null)}>
+        <div ref={canvasRef} className="topology-canvas" onClick={clearFocus}>
+          <svg className="topology-edges" aria-hidden="true" focusable="false">
+            <defs>
+              <marker
+                id={`${markerPrefix}-service-arrow`}
+                markerWidth="7"
+                markerHeight="7"
+                refX="6"
+                refY="3.5"
+                orient="auto"
+                markerUnits="userSpaceOnUse"
+              >
+                <path d="M 0 0 L 7 3.5 L 0 7 z" fill="#FBBF24" />
+              </marker>
+            </defs>
+            {edgePaths.map(path => {
+              const active = Boolean(focusId) && Boolean(focusState.activeEdgeIds?.has(path.id))
+              const dimmed = Boolean(focusId) && !active
+              return (
+                <path
+                  key={path.id}
+                  d={path.d}
+                  className={cx(
+                    'topology-edge',
+                    `topology-edge--${path.kind}`,
+                    active && 'is-active',
+                    dimmed && 'is-dimmed',
+                  )}
+                  markerEnd={path.kind === 'service' ? `url(#${markerPrefix}-service-arrow)` : undefined}
+                />
+              )
+            })}
+          </svg>
+
+          {/* Cluster nodes + pods */}
+          <div className="topology-pane topology-clusters-pane" aria-label="Cluster nodes and pods">
+            <div className="topology-pane-header">
+              <div className="topology-pane-heading">
+                <h4>Cluster Nodes</h4>
+                <span className="topology-pane-count">{clusterNodes.length}</span>
+              </div>
+              <span className="topology-pane-sub">Pods grouped by node</span>
+            </div>
+
+            <div className="topology-node-grid">
+              {clusterNodes.map(node => {
+                const nodePods = podsByNodeName.get(node.name) ?? []
+                const isMaster = node.role === 'master'
+                const isOffline = node.ready === false
+                const selected = selectedId === node.id
+                const focused = focusId === node.id
+                const dimmed = Boolean(focusId) &&
+                  !selected &&
+                  !relatedIds?.has(node.id) &&
+                  !nodePods.some(pod => relatedIds?.has(pod.id))
+
+                return (
+                  <section
+                    key={node.id}
+                    className={cx(
+                      'topology-node-card',
+                      isMaster ? 'is-master' : 'is-worker',
+                      isOffline && 'is-offline',
+                      selected && 'is-selected',
+                      focused && 'is-focused',
+                      dimmed && 'is-dimmed',
+                    )}
+                    data-topology-id={node.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selected}
+                    aria-label={`${isMaster ? 'Control plane' : 'Worker'} node ${node.name}${node.ip ? `, IP ${node.ip}` : ''}, ${nodePods.length} pods`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      handleSelect(node.id)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        handleSelect(node.id)
+                      }
+                    }}
+                    onMouseEnter={() => handleHover(node.id)}
+                    onMouseLeave={() => handleLeave(node.id, null)}
+                    onFocus={(event) => {
+                      if (event.target === event.currentTarget) handleHover(node.id)
+                    }}
+                    onBlur={(event) => {
+                      if (event.target === event.currentTarget) handleLeave(node.id, null)
+                    }}
+                  >
+                    <div className="topology-node-header">
+                      <div className="topology-node-main">
+                        <span
+                          className={cx('topology-node-indicator', isOffline && 'is-offline')}
+                          aria-hidden="true"
+                        />
+                        <div className="topology-node-identity">
+                          <span className="topology-node-name" title={node.name}>{node.name}</span>
+                          <span className="topology-node-meta">
+                            {[
+                              node.ip,
+                              `${nodePods.length} pod${nodePods.length === 1 ? '' : 's'}`,
+                              isOffline ? 'OFFLINE' : null,
+                            ].filter(Boolean).join(' · ')}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="topology-node-role">
+                        {isOffline ? 'OFFLINE' : isMaster ? 'CONTROL PLANE' : 'WORKER'}
+                      </span>
+                    </div>
+
+                    {nodePods.length > 0 ? (
+                      <div className="topology-pod-grid">
+                        {nodePods.map(pod => (
+                          <PodChip
+                            key={pod.id}
+                            pod={pod}
+                            parentId={node.id}
+                            color={getNamespaceColor(pod.namespace)}
+                            selected={selectedId === pod.id}
+                            focused={focusId === pod.id}
+                            dimmed={Boolean(focusId) && selectedId !== pod.id && !relatedIds?.has(pod.id)}
+                            exposed={podExposures.has(pod.id)}
+                            exposureTitle={getPodExposureTitle(pod.id)}
+                            onSelect={handleSelect}
+                            onHover={handleHover}
+                            onLeave={handleLeave}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="topology-node-empty">No pods scheduled on this node</div>
+                    )}
+                  </section>
+                )
+              })}
+
+              {orphanPods.length > 0 && (
+                <section
+                  className={cx(
+                    'topology-node-card',
+                    'is-unassigned',
+                    orphanCardDimmed && 'is-dimmed',
+                  )}
+                  aria-label={`Unassigned pods, ${orphanPods.length} pods`}
+                >
+                  <div className="topology-node-header">
+                    <div className="topology-node-main">
+                      <span className="topology-node-indicator" aria-hidden="true" />
+                      <div className="topology-node-identity">
+                        <span className="topology-node-name">Unassigned pods</span>
+                        <span className="topology-node-meta">
+                          {orphanPods.length} pod{orphanPods.length === 1 ? '' : 's'} · no matching node
+                        </span>
+                      </div>
+                    </div>
+                    <span className="topology-node-role">NO NODE</span>
+                  </div>
+                  <div className="topology-pod-grid">
+                    {orphanPods.map(pod => (
+                      <PodChip
+                        key={pod.id}
+                        pod={pod}
+                        color={getNamespaceColor(pod.namespace)}
+                        selected={selectedId === pod.id}
+                        focused={focusId === pod.id}
+                        dimmed={Boolean(focusId) && selectedId !== pod.id && !relatedIds?.has(pod.id)}
+                        exposed={podExposures.has(pod.id)}
+                        exposureTitle={getPodExposureTitle(pod.id)}
+                        onSelect={handleSelect}
+                        onHover={handleHover}
+                        onLeave={handleLeave}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {clusterNodes.length === 0 && orphanPods.length === 0 && (
+                <div className="topology-pane-empty">No cluster nodes in topology data.</div>
+              )}
+            </div>
+          </div>
+
+          {/* Services grouped by namespace */}
+          <aside className="topology-pane topology-services-pane" aria-label="Services and BGP peers">
+            <div className="topology-pane-header">
+              <div className="topology-pane-heading">
+                <h4>Services</h4>
+                <span className="topology-pane-count">{serviceNodes.length}</span>
+              </div>
+              <span className="topology-pane-sub">Grouped by namespace</span>
+            </div>
+
+            {serviceNodes.length === 0 && bgpPeers.length === 0 && (
+              <div className="topology-pane-empty">No services in topology data.</div>
+            )}
+
+            {serviceGroups.length > 0 && (
+              <div className="topology-service-columns">
+                {serviceGroups.map(group => {
+                  const collapsed = collapsedNamespaces.has(group.namespace)
+                  const groupDimmed = Boolean(focusId) && group.services.every(service =>
+                    selectedId !== service.id && !relatedIds?.has(service.id)
+                  )
+                  return (
+                    <section
+                      key={group.namespace}
+                      className={cx(
+                        'topology-service-group',
+                        collapsed && 'is-collapsed',
+                        groupDimmed && 'is-dimmed',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        className="topology-service-group-header"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          toggleNamespace(group.namespace)
+                        }}
+                        aria-expanded={!collapsed}
+                      >
+                        <span className="topology-ns-chevron" aria-hidden="true">
+                          <Icon name="chevron-right" size={11} />
+                        </span>
+                        <span
+                          className="topology-ns-dot"
+                          style={{ backgroundColor: getNamespaceColor(group.namespace) }}
+                          aria-hidden="true"
+                        />
+                        <span className="topology-ns-name" title={group.namespace}>{group.namespace}</span>
+                        <span className="topology-ns-count">{group.services.length}</span>
+                      </button>
+                      {!collapsed && (
+                        <div className="topology-service-list">
+                          {group.services.map(service => (
+                            <ServiceItem
+                              key={service.id}
+                              node={service}
+                              kind="service"
+                              count={servicePodCounts[service.id] ?? 0}
+                              exposure={serviceExposureById.get(service.id) ?? null}
+                              selected={selectedId === service.id}
+                              focused={focusId === service.id}
+                              dimmed={Boolean(focusId) && selectedId !== service.id && !relatedIds?.has(service.id)}
+                              onSelect={handleSelect}
+                              onHover={handleHover}
+                              onLeave={handleLeave}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
+              </div>
+            )}
+
+            {bgpPeers.length > 0 && (
+              <section
+                className={cx(
+                  'topology-service-group',
+                  'topology-bgp-group',
+                  Boolean(focusId) && bgpPeers.every(peer =>
+                    selectedId !== peer.id && !relatedIds?.has(peer.id)
+                  ) && 'is-dimmed',
+                )}
+              >
+                <div className="topology-service-group-header topology-service-group-header--static">
+                  <span
+                    className="topology-ns-dot"
+                    style={{ backgroundColor: COLORS.master }}
+                    aria-hidden="true"
+                  />
+                  <span className="topology-ns-name">BGP peers</span>
+                  <span className="topology-ns-count">{bgpPeers.length}</span>
+                </div>
+                <div className="topology-service-list">
+                  {bgpPeers.map(peer => (
+                    <ServiceItem
+                      key={peer.id}
+                      node={peer}
+                      kind="bgp"
+                      count={bgpPeerCounts[peer.id] ?? 0}
+                      selected={selectedId === peer.id}
+                      focused={focusId === peer.id}
+                      dimmed={Boolean(focusId) && selectedId !== peer.id && !relatedIds?.has(peer.id)}
+                      onSelect={handleSelect}
+                      onHover={handleHover}
+                      onLeave={handleLeave}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </aside>
         </div>
       </div>
 
+      {/* ── Compact legend ─────────────────────────────────────── */}
       <div className="topology-legend">
-        <div className="legend-section">
-          <div className="legend-title">Namespaces</div>
-          {Object.entries(namespaceCounts).map(([ns, count]) => (
-            <div key={ns} className="legend-item">
-              <div
-                className="legend-color"
-                style={{ backgroundColor: getNamespaceColor(ns) }}
-              />
-              <span>{ns} ({count})</span>
-            </div>
-          ))}
-        </div>
-
-        <div className="legend-section">
-          <div className="legend-title">Cluster Nodes</div>
-          {clusterNodes.map(n => (
-            <div key={n.id} className="legend-item">
-              <div
-                className={`legend-color ${n.role === 'master' ? 'master-bg' : 'worker-bg'}`}
-                style={{
-                  backgroundColor: n.role === 'master' ? COLORS.master : COLORS.worker,
-                }}
-              />
-              <span>
-                {n.name}
-                <span className="legend-ip"> {n.ip || ''}</span>
-                <span className="legend-pod-count">
-                  {' '}({podCountByNode[n.name] || 0} pods)
-                </span>
+        <div className="topology-legend-group">
+          <span className="topology-legend-label">Pod namespaces</span>
+          <div className="topology-legend-items">
+            {namespaceLegend.length === 0 && (
+              <span className="topology-legend-item">No pods</span>
+            )}
+            {namespaceLegend.map(([namespace, count]) => (
+              <span
+                key={namespace}
+                className="topology-legend-item"
+                title={`${namespace}: ${count} pod${count === 1 ? '' : 's'}`}
+              >
+                <span
+                  className="topology-legend-dot"
+                  style={{ backgroundColor: getNamespaceColor(namespace) }}
+                  aria-hidden="true"
+                />
+                {namespace}
+                <span className="topology-legend-count">{count}</span>
               </span>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
 
-        <div className="legend-section">
-          <div className="legend-title">Services</div>
-          {serviceNodes.map(svc => (
-            <div key={svc.id} className="legend-item">
-              <div className="legend-color service-color" />
-              <span>
-                {svc.name}
-                {svc.ip && <span className="legend-ip"> {svc.ip}</span>}
+        <div className="topology-legend-group">
+          <span className="topology-legend-label">Nodes &amp; links</span>
+          <div className="topology-legend-items">
+            <span className="topology-legend-item">
+              <span className="topology-legend-node topology-legend-node--master" aria-hidden="true" />
+              Control plane
+            </span>
+            <span className="topology-legend-item">
+              <span className="topology-legend-node topology-legend-node--worker" aria-hidden="true" />
+              Worker
+            </span>
+            <span className="topology-legend-item">
+              <span className="topology-legend-line topology-legend-line--service" aria-hidden="true" />
+              Pod → Service
+              <span className="topology-legend-count">{edgeCounts.service}</span>
+            </span>
+            <span className="topology-legend-item">
+              <span className="topology-legend-line topology-legend-line--overlay" aria-hidden="true" />
+              Overlay
+              <span className="topology-legend-count">{edgeCounts.overlay}</span>
+            </span>
+            {edgeCounts.bgp > 0 && (
+              <span className="topology-legend-item">
+                <span className="topology-legend-line topology-legend-line--bgp" aria-hidden="true" />
+                BGP
+                <span className="topology-legend-count">{edgeCounts.bgp}</span>
               </span>
-            </div>
-          ))}
-        </div>
-
-        <div className="legend-section">
-          <div className="legend-title">Legend</div>
-          <div className="legend-item">
-            <div className="legend-shape cluster-master" />
-            <span>Master Node</span>
-          </div>
-          <div className="legend-item">
-            <div className="legend-shape cluster-worker" />
-            <span>Worker Node</span>
-          </div>
-          <div className="legend-item">
-            <div className="legend-shape pod-legend" />
-            <span>Pod (with IP)</span>
-          </div>
-          <div className="legend-item">
-            <div className="legend-shape service-legend" />
-            <span>Service</span>
+            )}
+            {serviceExposureById.size > 0 && (
+              <span
+                className="topology-legend-item"
+                title={`${serviceExposureById.size} exposed service${serviceExposureById.size === 1 ? '' : 's'} · ${podExposures.size} pod${podExposures.size === 1 ? '' : 's'} behind them`}
+              >
+                <span className="topology-legend-exposed">PORT</span>
+                Exposed
+                <span className="topology-legend-count">{serviceExposureById.size}</span>
+              </span>
+            )}
           </div>
         </div>
       </div>
 
       <div className="topology-hint">
-        💡 Click any element for details • Hover to highlight • Double-click or use
-        <button
-          onClick={handleFit}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--primary)',
-            cursor: 'pointer',
-            fontSize: 'inherit',
-            fontStyle: 'italic',
-            fontFamily: 'inherit',
-            padding: '0 2px',
-            textDecoration: 'underline',
-            textDecorationStyle: 'dotted',
-          }}
-          aria-label="Fit all elements"
-        >
-          Fit All
-        </button>
-        {' '}to reset view • Zoom with scroll/buttons
+        Hover to preview links · Click to lock focus · Press Esc to clear · Scroll inside the map to explore
       </div>
     </div>
   )

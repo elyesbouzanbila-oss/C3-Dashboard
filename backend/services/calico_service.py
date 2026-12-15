@@ -438,6 +438,18 @@ async def get_cni_topology(api_client) -> Dict[str, Any]:
             if port_strs:
                 svc_ports_str = ", ".join(port_strs)
 
+        service_type = s.spec.type or "ClusterIP"
+        node_ports = [
+            p.node_port for p in (s.spec.ports or [])
+            if getattr(p, "node_port", None)
+        ]
+        external_ips = []
+        load_balancer = getattr(s.status, "load_balancer", None) if s.status else None
+        for ingress in (getattr(load_balancer, "ingress", None) or []):
+            address = getattr(ingress, "ip", None) or getattr(ingress, "hostname", None)
+            if address:
+                external_ips.append(address)
+
         nodes.append({
             "id": svc_id,
             "type": "service",
@@ -445,6 +457,9 @@ async def get_cni_topology(api_client) -> Dict[str, Any]:
             "name": s.metadata.name,
             "ip": s.spec.cluster_ip if s.spec.cluster_ip and s.spec.cluster_ip != "None" else None,
             "ports": svc_ports_str,
+            "service_type": service_type,
+            "node_ports": node_ports,
+            "external_ips": external_ips,
         })
         services_data.append({
             "id": svc_id,

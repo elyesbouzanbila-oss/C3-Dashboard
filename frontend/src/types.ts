@@ -34,6 +34,9 @@ export interface TopologyNode {
   capacity?: Record<string, string>
   ready?: boolean
   ports?: string | null
+  service_type?: string | null
+  node_ports?: number[] | null
+  external_ips?: string[] | null
 }
 
 export interface TopologyEdge {
@@ -204,6 +207,9 @@ export interface CniTopologyNode {
   node_name?: string | null
   ready?: boolean | null
   ports?: string | null
+  service_type?: string | null
+  node_ports?: number[] | null
+  external_ips?: string[] | null
 }
 
 export interface CniTopologyEdge {

@@ -64,6 +64,9 @@ export function CniTopologyPanel() {
             name: n.name,
             ip: n.ip || undefined,
             ports: n.ports || undefined,
+            service_type: n.service_type || undefined,
+            node_ports: n.node_ports || undefined,
+            external_ips: n.external_ips || undefined,
           })
         }
       }

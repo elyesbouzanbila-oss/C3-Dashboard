@@ -187,9 +187,10 @@ MOCK_SERVICES = [
     },
     {
         "namespace": "production", "name": "api-service", "cluster_ip": "10.100.1.1",
+        "type": "NodePort",
         "selector": {"app": "api-server"},
         "ports": [
-            {"port": 80, "protocol": "TCP", "name": "http", "targetPort": 8080}
+            {"port": 80, "protocol": "TCP", "name": "http", "targetPort": 8080, "nodePort": 30080}
         ]
     },
     {
@@ -201,6 +202,8 @@ MOCK_SERVICES = [
     },
     {
         "namespace": "monitoring", "name": "prometheus", "cluster_ip": "10.100.2.1",
+        "type": "LoadBalancer",
+        "external_ips": ["192.168.1.50"],
         "selector": {"app": "prometheus"},
         "ports": [
             {"port": 9090, "protocol": "TCP", "name": "http", "targetPort": 9090}
@@ -778,7 +781,13 @@ def build_mock_topology():
             "namespace": svc["namespace"],
             "name": svc["name"],
             "ip": svc.get("cluster_ip"),
-            "ports": ", ".join(svc_ports) if svc_ports else None
+            "ports": ", ".join(svc_ports) if svc_ports else None,
+            "service_type": svc.get("type", "ClusterIP"),
+            "node_ports": [
+                p["nodePort"] for p in svc.get("ports", [])
+                if p.get("nodePort")
+            ],
+            "external_ips": svc.get("external_ips", []),
         })
         services_data.append({
             "id": svc_id,
