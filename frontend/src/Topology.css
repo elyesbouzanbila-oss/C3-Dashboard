@@ -394,7 +394,7 @@
   border-radius: 10px;
   background: var(--surface);
   cursor: pointer;
-  transition: filter 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: opacity 0.15s ease, filter 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .topology-node-card.is-master {
@@ -434,7 +434,11 @@
 }
 
 .topology-node-card.is-dimmed {
-  filter: brightness(0.55) saturate(0.6);
+  opacity: 0.18;
+}
+
+.topology-node-card.is-dimmed .topology-pod-chip.is-dimmed {
+  opacity: 1;
 }
 
 .topology-node-card:focus-visible,
@@ -575,7 +579,7 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: filter 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  transition: opacity 0.15s ease, filter 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .topology-pod-chip.has-exposure {
@@ -599,7 +603,7 @@
 }
 
 .topology-pod-chip.is-dimmed {
-  filter: brightness(0.55) saturate(0.6);
+  opacity: 0.18;
 }
 
 .topology-pod-dot {
@@ -678,7 +682,7 @@
   color: var(--text-tertiary);
   cursor: pointer;
   text-align: left;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .topology-service-group-header:hover {
@@ -709,7 +713,7 @@
 }
 
 .topology-service-group.is-dimmed .topology-service-group-header {
-  filter: brightness(0.55) saturate(0.6);
+  opacity: 0.18;
 }
 
 .topology-ns-dot {
@@ -757,7 +761,7 @@
   color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
-  transition: filter 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: opacity 0.15s ease, filter 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .topology-service-item.has-exposure {
@@ -779,7 +783,7 @@
 }
 
 .topology-service-item.is-dimmed {
-  filter: brightness(0.55) saturate(0.6);
+  opacity: 0.18;
 }
 
 .topology-service-item--bgp {

@@ -481,10 +481,10 @@ export function Topology({ nodes, edges }: TopologyProps) {
   )
 
   // ── Focus / related-highlight state ───────────────────────────
-  const focusId = hoveredId && nodesById.has(hoveredId)
-    ? hoveredId
-    : selectedId && nodesById.has(selectedId)
-      ? selectedId
+  const focusId = selectedId && nodesById.has(selectedId)
+    ? selectedId
+    : hoveredId && nodesById.has(hoveredId)
+      ? hoveredId
       : null
 
   const focusState = useMemo(() => {
@@ -680,6 +680,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
   // ── Interaction handlers ──────────────────────────────────────
   const handleSelect = useCallback((id: string) => {
     setSelectedId(prev => (prev === id ? null : id))
+    setHoveredId(null)
   }, [])
 
   const handleHover = useCallback((id: string) => {
@@ -808,7 +809,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
             </>
           ) : (
             <span className="topology-inspector-hint">
-              Hover a pod, service, or node to preview its links. Click to lock the focus.
+              Click a pod, service, or node to focus it. Click it again to unfocus.
             </span>
           )}
         </div>
@@ -1194,7 +1195,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
       </div>
 
       <div className="topology-hint">
-        Hover to preview links · Click to lock focus · Press Esc to clear · Scroll inside the map to explore
+        Click to focus · Click again to unfocus · Press Esc to clear · Scroll inside the map to explore
       </div>
     </div>
   )
