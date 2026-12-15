@@ -24,7 +24,7 @@ spec:
       # via its service account (dashboard-sa).
       containers:
         - name: backend
-          image: dashboard-backend:latest
+          image: elyesbouzenbila/c3-dashboard-backend:latest
           # imagePullPolicy: Never — local/kind cluster only! In production,
           # remove this line or change to Always / IfNotPresent so the pod
           # pulls from a real container registry.

@@ -28,7 +28,7 @@ spec:
             secretName: dashboard-tls
       containers:
         - name: frontend
-          image: dashboard-frontend:latest
+          image: elyesbouzenbila/c3-dashboard-frontend:latest
           # Use IfNotPresent so the image is either loaded locally (kind load)
           # or pulled from a registry. Change to Always if you push to a registry.
           imagePullPolicy: IfNotPresent
