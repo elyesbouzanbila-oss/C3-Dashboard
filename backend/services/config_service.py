@@ -10,8 +10,8 @@ from kubernetes_asyncio import client as k8s_client
 
 logger = logging.getLogger(__name__)
 
-CALICO_GROUP = "crd.projectcalico.org"
-CALICO_VERSION = "v1"
+CALICO_GROUP = "projectcalico.org"
+CALICO_VERSION = "v3"
 
 
 # ═══════════════════════════════════════════════════════════════════

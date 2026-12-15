@@ -239,11 +239,7 @@ kubectl apply -f k8s/networkpolicy-falco.yaml
 ```
 
 > [!WARNING]
-> **API version matters.** These policies declare `apiVersion: crd.projectcalico.org/v1`.
-> Clusters installed via the **Tigera operator (Calico v3.27+)** serve only that group; older
-> manifest-based installs serve `projectcalico.org/v3`. Applying the wrong one fails with
-> `no matches for kind "NetworkPolicy"`.
->
+> **API version matters.** These policies declare `apiVersion: projectcalico.org/v3`.
 > Check with `kubectl api-resources | grep -i calico` and match the served version.
 
 </details>
@@ -346,7 +342,7 @@ Defined in [`k8s/base/clusterrole.yaml`](k8s/base/clusterrole.yaml).
 | `storage.k8s.io` | `storageclasses` | get, list | Storage class discovery |
 | core | `persistentvolumes`, `persistentvolumeclaims` | get, list, watch | PVC/PV overview |
 | `networking.k8s.io` | `networkpolicies` | get, list | K8s NetworkPolicy discovery |
-| `crd.projectcalico.org` | `ippools`, `ipamblocks`, `ipamconfigs`, `bgppeers`, `bgpconfigurations`, `felixconfigurations`, `networkpolicies`, `globalnetworkpolicies`, `hostendpoints`, `clusterinformations` | get, list, watch | Calico diagnostics: IPAM, BGP, policies, Felix |
+| `projectcalico.org` | `ippools`, `ipamblocks`, `ipamconfigs`, `bgppeers`, `bgpconfigurations`, `felixconfigurations`, `networkpolicies`, `globalnetworkpolicies`, `hostendpoints`, `clusterinformations` | get, list, watch | Calico diagnostics: IPAM, BGP, policies, Felix |
 | core | `pods` | create, delete | Ephemeral connectivity test pods |
 | core | `pods/log` | get | Read diagnostic pod output |
 
@@ -574,7 +570,7 @@ cd frontend && npm ci && npm test
 
 | Symptom | Likely cause and fix |
 |:--|:--|
-| `no matches for kind "NetworkPolicy"` when applying policies | Wrong Calico API group. Check `kubectl api-resources \| grep -i calico` and use `crd.projectcalico.org/v1` or `projectcalico.org/v3` accordingly. |
+| `no matches for kind "NetworkPolicy"` when applying policies | Wrong Calico API group. Check `kubectl api-resources \| grep -i calico` and use `projectcalico.org/v3`. |
 | Backend not reachable from outside the cluster | It is ClusterIP only by design. Go through the frontend's NodePort. |
 | **DEMO** badge showing against a real cluster | `K8S_MODE=mock` is set. Switch to `kubeconfig`, `token` or `incluster`. |
 | Endpoints return error envelopes | The backend can't reach the Kubernetes API, Calico CRDs or Prometheus. Check `K8S_MODE`, credentials, RBAC (`kubectl auth can-i ...`) and `PROMETHEUS_URL`. |

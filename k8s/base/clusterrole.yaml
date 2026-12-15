@@ -27,7 +27,7 @@ rules:
     resources: [networkpolicies]
     verbs: [get, list]
   # CNI (Calico) — IPAM, BGP, Felix, policies, host endpoints
-  - apiGroups: ["crd.projectcalico.org"]
+  - apiGroups: ["projectcalico.org"]
     resources:
       - ippools
       - ipamblocks
@@ -89,6 +89,6 @@ rules:
     verbs: [get, patch, update]
 
   # Calico CRDs — IP pools and BGP peers (create / patch / delete)
-  - apiGroups: ["crd.projectcalico.org"]
+  - apiGroups: ["projectcalico.org"]
     resources: [ippools, bgppeers]
     verbs: [create, patch, delete]
