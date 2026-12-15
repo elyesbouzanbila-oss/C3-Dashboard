@@ -11,6 +11,10 @@ COPY requirements.txt .
 # --retries/--timeout make the build resilient to flaky PyPI connections
 RUN pip install --no-cache-dir --retries 10 --timeout 120 -r requirements.txt
 
+# Copy the application code. Without this line the image has no main.py
+# and uvicorn fails with "Could not import module main".
+COPY --chown=dashboard:dashboard . .
+
 # Create a non-root user for the backend (C3: do not run as root).
 # Fixed UID/GID 1000 so the compose `user: "1000:1000"` override and the
 # Kubernetes securityContext (runAsUser: 1000) match the file ownership.

@@ -29,9 +29,9 @@ spec:
       containers:
         - name: frontend
           image: elyesbouzenbila/c3-dashboard-frontend:latest
-          # Use IfNotPresent so the image is either loaded locally (kind load)
-          # or pulled from a registry. Change to Always if you push to a registry.
-          imagePullPolicy: IfNotPresent
+          # Use Always so a rebuilt :latest image on Docker Hub is pulled
+          # when the pod restarts (k3s caches IfNotPresent forever).
+          imagePullPolicy: Always
           ports:
             - containerPort: 5173
               protocol: TCP

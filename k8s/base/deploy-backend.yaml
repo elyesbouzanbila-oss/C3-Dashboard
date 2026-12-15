@@ -25,12 +25,9 @@ spec:
       containers:
         - name: backend
           image: elyesbouzenbila/c3-dashboard-backend:latest
-          # imagePullPolicy: Never — local/kind cluster only! In production,
-          # remove this line or change to Always / IfNotPresent so the pod
-          # pulls from a real container registry.
-          # Use IfNotPresent so the image is either loaded locally (kind load)
-          # or pulled from a registry. Change to Always if you push to a registry.
-          imagePullPolicy: IfNotPresent
+          # Use Always so a rebuilt :latest image on Docker Hub is pulled
+          # when the pod restarts (k3s caches IfNotPresent forever).
+          imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

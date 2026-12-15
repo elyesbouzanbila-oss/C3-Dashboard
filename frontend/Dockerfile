@@ -38,9 +38,11 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Copy built assets from build stage
 COPY --from=build /app/dist /usr/share/nginx/html
 
-# Copy runtime config generator
+# Copy runtime config generator. Normalise CRLF -> LF: the file is
+# committed with Windows line endings, and a shebang line ending in \r
+# makes Linux look for an interpreter "#!/bin/sh\r" that does not exist.
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
+RUN sed -i 's/\r$//' /docker-entrypoint.sh && chmod +x /docker-entrypoint.sh
 
 EXPOSE 5173
 
