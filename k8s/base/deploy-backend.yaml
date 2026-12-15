@@ -67,11 +67,14 @@ spec:
                   key: redis-password
             - name: PROMETHEUS_URL
               value: "http://monitor-kube-prometheus-st-prometheus.monitoring.svc.cluster.local:9090"
+            # optional: secret is created by setup.sh only when AI_API_KEY is set;
+            # optional:true keeps the pod starting (AI off) when it is absent
             - name: AI_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: groq-api-key
                   key: api-key
+                  optional: true
             - name: AI_BASE_URL
               value: "https://api.groq.com/openai/v1"
             - name: AI_MODEL

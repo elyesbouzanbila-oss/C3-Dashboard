@@ -1,6 +1,6 @@
 # Calico NetworkPolicies for the Falco stack (namespace: falco).
 #
-# This file is NOT part of k8s/kustomization.yaml: that kustomization
+# This file is NOT part of k8s/base/kustomization.yaml: that kustomization
 # rewrites every resource into the k8s-dashboard namespace, which would pull
 # these policies out of the falco namespace. Apply it separately with:
 #

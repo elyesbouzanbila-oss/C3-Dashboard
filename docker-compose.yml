@@ -16,6 +16,7 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required — set a strong value}
       - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD:?SUPER_USER_PASSWORD is required — set a strong value}
       - TRUST_PROXY_HEADERS=true
+      - K8S_MODE=${K8S_MODE:-kubeconfig}
     depends_on:
       - redis
     user: "1000:1000"

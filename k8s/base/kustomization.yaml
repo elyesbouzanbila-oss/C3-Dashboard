@@ -3,16 +3,15 @@ kind: Kustomization
 
 namespace: k8s-dashboard
 
+# Secrets are NOT listed here on purpose. They are created in the cluster
+# by setup.sh (kubectl create secret ...) and kept out of git, so a fresh
+# clone can run `kubectl apply -k k8s/base` with no hand-made files.
+# Plain `bash setup.sh` remains the one-command way to do everything.
 resources:
   - namespace.yaml
   - sa.yaml
   - clusterrole.yaml
   - clusterrolebinding.yaml
-  # secret manifests (gitignored, created locally with real values) —
-  # required before `kubectl apply -k` will build.
-  - secret-groq.yaml
-  - secret-redis.yaml
-  - secret-super-user.yaml
   - deploy-backend.yaml
   - svc-backend.yaml
   - deploy-frontend.yaml
@@ -23,11 +22,11 @@ resources:
   - networkpolicy-redis.yaml
   - networkpolicy-backend.yaml
   - networkpolicy-frontend.yaml
-  # networkpolicy-falco.yaml is intentionally NOT listed here — it targets
+  # networkpolicy-falco.yaml is intentionally NOT listed here -- it targets
   # the falco namespace and would be rewritten into k8s-dashboard by the
   # kustomization `namespace` field. Apply it separately:
   #   kubectl apply -f k8s/networkpolicy-falco.yaml
   # cert-issuer.yaml is NOT listed here intentionally:
-  # deploy.sh applies it *conditionally* (only when cert-manager
+  # setup.sh applies it *conditionally* (only when cert-manager
   # is detected). Adding it globally would break standalone
-  # 'kubectl apply -k k8s/' runs on clusters without cert-manager.
+  # 'kubectl apply -k' runs on clusters without cert-manager.

@@ -11,13 +11,35 @@ from typing import AsyncGenerator, Tuple
 
 import pytest
 
+# ─── Isolate tests from the developer's real .env ─────────────────
+# connection/models.py calls dotenv.load_dotenv() at import time, and
+# python-dotenv walks UP from the working directory — so a real .env in the
+# repository root injects real SUPER_USER_PASSWORD / FALCO_WEBHOOK_SECRET
+# values into the test session. Tests that check the "nothing configured"
+# behaviour then fail on any machine that has a .env. Disable the loader and
+# drop the values before any test imports the app.
+import dotenv  # noqa: E402
+
+dotenv.load_dotenv = lambda *args, **kwargs: False  # type: ignore[assignment]
+try:  # already imported by another plugin? neutralise its binding too
+    import connection.models as _connection_models
+
+    _connection_models.load_dotenv = lambda *args, **kwargs: False  # type: ignore[assignment]
+except Exception:  # pragma: no cover - module not importable yet
+    pass
+for _var in ("SUPER_USER_PASSWORD", "FALCO_WEBHOOK_SECRET"):
+    os.environ.pop(_var, None)
+
 # Set test environment variables BEFORE any test imports happen.
 # main.py calls get_settings() at import time, which requires API_KEY.
 # This default is only used in tests; production uses real env vars.
 os.environ.setdefault("API_KEY", "test-key-not-real")
 os.environ.setdefault("FRONTEND_URL", "http://localhost:5173")
 
-from config import Settings
+from config import Settings  # noqa: E402
+
+# Settings also reads env_file=".env" directly — never do that in tests.
+Settings.model_config["env_file"] = None
 
 
 # ─── Settings ─────────────────────────────────────────────────────

@@ -165,82 +165,64 @@ Node/pod resource graphs, storage and long-term time series are handled by **Gra
 
 | Need | Version / note |
 |:--|:--|
-| Docker + Compose | any recent version |
-| Node.js | `24.15.x` or `>=26.0.0` (frontend build/test) <!-- TODO: CI currently runs Node 22; confirm which versions are actually supported --> |
+| Docker + Compose | only for `--demo` / `--build` modes |
+| `kubectl` | configured for your cluster (cluster mode only) |
 | Kubernetes cluster | local, cloud, or on-prem (not needed for demo mode) |
-| `kubectl` | configured, or a service-account token with cluster-wide read |
 | Prometheus | *optional*: enables time-series charts |
 | Falco + Falcosidekick | *optional*: enables live threat ingestion |
 
-### Option A: try it without a cluster (demo mode)
-
-Set these in your backend `.env` (see [Configuration](#configuration)):
-
-```env
-API_KEY=<any value, e.g. from: openssl rand -base64 32>
-K8S_MODE=mock
-```
-
-Then start the stack:
+### One command (recommended)
 
 ```bash
-docker compose up --build
+bash setup.sh                  # deploy into your current cluster
+bash setup.sh --build          # build images first (kind/minikube)
+bash setup.sh --demo           # try it locally, no cluster needed
+bash setup.sh my.domain.com    # use this hostname in the TLS certificate
+bash setup.sh --dry-run        # show what would happen, change nothing
 ```
 
-### Option B: run against a real cluster
+`setup.sh` does everything for you, in order: checks `kubectl` can reach
+the cluster → creates the namespace → creates every secret with a fresh
+random value (existing secrets are kept, so re-running is safe) → creates
+the TLS certificate (via cert-manager if present, else self-signed) →
+applies all manifests and waits for the pods → prints the web address and
+the new super-user password.
 
-Use `K8S_MODE=kubeconfig` (default; `docker-compose.yml` mounts your kubeconfig into the backend container), set `API_KEY`, then:
-
-```bash
-docker compose up --build
-```
-
-| Service | URL |
-|:--|:--|
-| Frontend | http://localhost:5173 |
-| Backend | http://localhost:8000 |
-| Redis | localhost:6379 |
-
-### Option C: deploy into a cluster
-
-```bash
-kubectl apply -k k8s/
-```
-
-This creates the `k8s-dashboard` namespace and deploys the frontend, backend and Redis. Then find the frontend service:
-
-```bash
-kubectl get svc -n k8s-dashboard dashboard-frontend
-# visit https://<any-node-ip>:<https-node-port>
-```
-
-> [!NOTE]
-> The backend (`dashboard-backend`) is **ClusterIP only**: it is reachable exclusively through the nginx reverse proxy in the frontend pod. External API calls must go through the frontend's NodePort.
-
-Secrets (`k8s/secret*.yaml`) are generated locally and gitignored. `deploy.sh` is a helper for deploying to a kind cluster.
+Optional environment variables: `AI_API_KEY=<key>` (enables the AI
+assistant; without it the assistant stays off and nothing breaks),
+`SUPER_USER_PASSWORD=<pw>`, `IMAGE_PREFIX=ghcr.io/me/` (pull images from a
+registry), `NAMESPACE=k8s-dashboard`.
 
 <details>
-<summary><b>Building and loading images for kind / minikube</b></summary>
+<summary><b>Manual alternatives (what setup.sh automates)</b></summary>
 
 <br/>
 
-Deployments use `imagePullPolicy: IfNotPresent`, so a locally built image is used if present.
+**Demo without a cluster** — set `K8S_MODE=mock` and `API_KEY` in `.env`, then `docker compose up --build`.
+
+**Real cluster, manually** — create the secrets first, then apply:
 
 ```bash
-docker compose build
-# or individually:
+kubectl apply -f k8s/base/namespace.yaml
+kubectl create secret generic dashboard-api-key -n k8s-dashboard --from-literal=api-key=$(openssl rand -hex 24)
+kubectl create secret generic dashboard-redis-password -n k8s-dashboard --from-literal=redis-password=$(openssl rand -hex 24)
+kubectl create secret generic dashboard-super-user -n k8s-dashboard     --from-literal=password=$(openssl rand -hex 24)     --from-literal=falco-webhook-secret=$(openssl rand -hex 24)
+bash k8s/gen-tls-secret.sh          # or let setup.sh use cert-manager
+kubectl apply -k k8s/base
+```
+
+**Images for kind/minikube** — deployments use `imagePullPolicy: IfNotPresent`:
+
+```bash
 docker build -t dashboard-backend:latest ./backend
 docker build -t dashboard-frontend:latest ./frontend
-```
-
-```bash
-# kind
 kind load docker-image dashboard-backend:latest dashboard-frontend:latest
-
-# minikube
-minikube image load dashboard-backend:latest
-minikube image load dashboard-frontend:latest
+# or: minikube image load dashboard-backend:latest && minikube image load dashboard-frontend:latest
 ```
+
+**Argo CD (GitOps)** — if you already run Argo CD, `argocd/application.yaml`
+syncs `k8s/base` into the cluster. Create the secrets once first
+(`bash setup.sh` does this), then apply the Application like any other app.
 
 </details>
 
@@ -249,14 +231,9 @@ minikube image load dashboard-frontend:latest
 
 <br/>
 
-The `k8s/networkpolicy-*.yaml` files ship **Calico NetworkPolicy CRDs**, so in-cluster enforcement *and* the dashboard's Policy Coverage / Endpoints / Impact views (which read Calico CRDs only) see the same policies.
+The `k8s/networkpolicy-*.yaml` files ship **Calico NetworkPolicy CRDs**, so in-cluster enforcement *and* the dashboard's Policy Coverage / Endpoints / Impact views (which read Calico CRDs only) see the same policies. They are part of `k8s/base` and applied by `setup.sh`.
 
 ```bash
-# Dashboard policies (namespace k8s-dashboard)
-kubectl apply -f k8s/networkpolicy-backend.yaml \
-              -f k8s/networkpolicy-redis.yaml \
-              -f k8s/networkpolicy-frontend.yaml -n k8s-dashboard
-
 # Falco stack policies (namespace falco), excluded from kustomization on purpose
 kubectl apply -f k8s/networkpolicy-falco.yaml
 ```
@@ -359,7 +336,7 @@ Limits are keyed on the **real client IP** (`X-Real-IP` from nginx, or the socke
 
 ### ClusterRole permissions
 
-Defined in [`k8s/clusterrole.yaml`](k8s/clusterrole.yaml).
+Defined in [`k8s/base/clusterrole.yaml`](k8s/base/clusterrole.yaml).
 
 | API group | Resources | Verbs | Purpose |
 |:--|:--|:--|:--|
@@ -515,7 +492,7 @@ cd frontend && npm ci && npm test
 ```
 .
 ├── docker-compose.yml             # frontend + backend + redis
-├── deploy.sh                      # kind-cluster deploy helper
+├── deploy.sh                      # shortcut for setup.sh
 ├── .github/workflows/ci.yml       # CI: tests, lint, typecheck, build
 ├── backend/
 │   ├── main.py                    # FastAPI entry point (+ /healthz, /readyz)
@@ -566,14 +543,15 @@ cd frontend && npm ci && npm test
 │   ├── docker-entrypoint.sh       # Runtime env injection
 │   ├── Dockerfile                 # Multi-stage (Vite → nginx)
 │   └── package.json
-├── k8s/                           # kustomization-driven manifests
-│   ├── kustomization.yaml         # `kubectl apply -k k8s/`
-│   ├── namespace/sa/clusterrole/clusterrolebinding
-│   ├── deploy-*.yaml, svc-*.yaml, pvc-redis.yaml
-│   ├── networkpolicy-{backend,redis,frontend,falco}.yaml
-│   ├── cert-issuer.yaml           # applied conditionally by deploy.sh
-│   ├── gen-tls-secret.sh
-│   └── secret*.yaml               # generated locally (gitignored)
+├── k8s/
+│   ├── base/                        # `kubectl apply -k k8s/base` (secrets made by setup.sh)
+│   │   ├── namespace/sa/clusterrole/clusterrolebinding
+│   │   ├── deploy-*.yaml, svc-*.yaml, pvc-redis.yaml
+│   │   └── networkpolicy-{backend,redis,frontend}.yaml
+│   ├── networkpolicy-falco.yaml     # applied separately (falco namespace)
+│   ├── cert-issuer.yaml             # applied conditionally by setup.sh
+│   └── gen-tls-secret.sh            # self-signed TLS fallback
+├── argocd/application.yaml          # optional GitOps path (not needed for setup.sh)
 └── README.md
 ```
 

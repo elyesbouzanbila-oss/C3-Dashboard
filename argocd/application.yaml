@@ -1,0 +1,31 @@
+# Argo CD Application — optional GitOps path.
+#
+# This is for people who already run Argo CD. It is NOT needed for a
+# normal install: `bash setup.sh` does everything in one command.
+#
+# Before applying this, create the secrets once (setup.sh does this for
+# you, or create them by hand):
+#   bash setup.sh --dry-run   # shows every step, changes nothing
+# then sync this Application in Argo CD like any other app.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: c3-dashboard
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/elyesbouzanbila-oss/C3-Dashboard.git
+    targetRevision: main
+    path: k8s/base
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: k8s-dashboard
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

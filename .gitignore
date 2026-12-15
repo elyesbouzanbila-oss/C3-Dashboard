@@ -24,10 +24,6 @@ rapport/
 /opencode.json
 .claude/skills/
 skills-lock.json
-k8s/secret.yaml
-k8s/secret-redis.yaml
-k8s/secret-groq.yaml
-k8s/secret-super-user.yaml
 
 # Playwright MCP session artifacts (screenshots, console/page snapshots)
 .playwright-mcp/
@@ -37,3 +33,5 @@ graphify-out/
 
 # Local Claude Code instructions (user-specific; not for commit)
 CLAUDE.md
+
+# Cluster secrets are created by setup.sh in the cluster, never in files.
