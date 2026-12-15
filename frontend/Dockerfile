@@ -32,6 +32,10 @@ RUN npm run build
 # ---- Production Stage ----
 FROM nginx:alpine
 
+# The entrypoint generates a self-signed cert when no TLS secret is
+# mounted; nginx:alpine ships without openssl.
+RUN apk add --no-cache openssl
+
 # Copy nginx config (with reverse proxy to backend)
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
@@ -51,10 +55,11 @@ EXPOSE 5173
 #   /etc/nginx/ssl        — self-signed cert generation (compose dev)
 #   /usr/share/nginx/html — static assets (read) and SPA files
 #   /var/cache/nginx      — client/fastcgi temp dirs written by nginx master
-#   /var/run              — pid file
+#   /run                  — pid file (/var/run is a symlink to /run;
+#                           chown the real path, not the link)
 # Kubernetes mounts dashboard-tls at /etc/nginx/ssl (readOnly) so generation
 # is skipped there; the chown lives in the image layer and can't affect mounts.
-RUN chown -R 101:101 /etc/nginx /usr/share/nginx/html /var/cache/nginx /var/run
+RUN chown -R 101:101 /etc/nginx /usr/share/nginx/html /var/cache/nginx /run /var/log/nginx
 USER 101
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
