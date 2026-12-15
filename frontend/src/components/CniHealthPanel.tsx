@@ -121,7 +121,7 @@ export function CniHealthPanel() {
                       <span className="cni-health-indicator" style={{ backgroundColor: healthColor }} />
                       <span>{n.node}</span>
                     </div>
-                    <span className="cni-health-badge" style={{ backgroundColor: healthColor, color: '#fff' }}>
+                    <span className="cni-health-badge" style={{ backgroundColor: healthColor, color: 'var(--on-primary)' }}>
                       {healthLabel}
                     </span>
                   </div>

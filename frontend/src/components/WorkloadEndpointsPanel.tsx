@@ -136,11 +136,11 @@ export function WorkloadEndpointsPanel({
           </div>
         </div>
         <div className="coverage-summary-card">
-          <div className="coverage-summary-icon" style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}>
+          <div className="coverage-summary-icon" style={{ backgroundColor: 'var(--purple-light)', color: 'var(--purple)' }}>
             <Icon name="activity" size={24} />
           </div>
           <div className="coverage-summary-content">
-            <span className="coverage-summary-value" style={{ color: '#8B5CF6' }}>
+            <span className="coverage-summary-value" style={{ color: 'var(--purple)' }}>
               {endpoints.length > 0 ? Math.round((coveredCount / endpoints.length) * 100) : 100}%
             </span>
             <span className="coverage-summary-label">Coverage Rate</span>

@@ -711,7 +711,7 @@ export function ClusterConfigPanel() {
             {modalError && <div className="config-form-error">{modalError}</div>}
             <div className="config-modal-actions">
               <button className="refresh-btn" onClick={close}>Cancel</button>
-              <button className="refresh-btn" onClick={handleSave} disabled={saving} style={{ backgroundColor: 'var(--primary)', color: '#fff', borderColor: 'var(--primary)' }}>
+              <button className="refresh-btn" onClick={handleSave} disabled={saving} style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)', borderColor: 'var(--primary)' }}>
                 {saving ? 'Saving...' : (editing ? 'Save' : 'Create')}
               </button>
             </div>
@@ -1040,9 +1040,9 @@ export function ClusterConfigPanel() {
             <table className="storage-table"><thead><tr><th>Name</th><th>Role</th><th>IP</th><th>Status</th><th>Scheduling</th><th>Version</th><th>Actions</th></tr></thead>
               <tbody>{k8sNodes.map(n => (
                 <tr key={n.name}><td className="cell-mono">{n.name}</td>
-                  <td><span className="badge badge-muted" style={{color:n.role==='master'?'#EC4899':'#3B82F6',borderColor:n.role==='master'?'rgba(236,72,153,0.3)':'rgba(59,130,246,0.3)'}}>{n.role}</span></td>
+                  <td><span className="badge badge-muted" style={{color:n.role==='master'?'var(--purple)':'var(--info)',borderColor:n.role==='master'?'rgba(var(--purple-rgb),0.3)':'rgba(var(--info-rgb),0.3)'}}>{n.role}</span></td>
                   <td className="cell-mono">{n.ip}</td>
-                  <td>{n.ready ? <span className="badge badge-success">Ready</span> : <span className="badge badge-muted" style={{color:'var(--danger)',borderColor:'rgba(239,68,68,0.3)'}}>Not Ready</span>}</td>
+                  <td>{n.ready ? <span className="badge badge-success">Ready</span> : <span className="badge badge-muted" style={{color:'var(--danger)',borderColor:'rgba(var(--danger-rgb),0.3)'}}>Not Ready</span>}</td>
                   <td>{n.unschedulable ? <span className="badge badge-warning">Cordoned</span> : <span className="badge badge-success">Schedulable</span>}</td>
                   <td className="cell-mono" style={{fontSize:11}}>{n.kubelet_version}</td>
                   <td>
@@ -1121,8 +1121,8 @@ export function ClusterConfigPanel() {
           transition: border-color 0.3s ease;
         }
         .su-bar.su-authenticated {
-          border-color: rgba(16, 185, 129, 0.3);
-          background: rgba(16, 185, 129, 0.03);
+          border-color: rgba(var(--success-rgb), 0.3);
+          background: rgba(var(--success-rgb), 0.03);
         }
         .config-modal-overlay {
           position: fixed;
@@ -1155,9 +1155,9 @@ export function ClusterConfigPanel() {
         .config-modal-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:16px; border-top:1px solid var(--border); }
         .config-form-group { margin-bottom:14px; }
         .config-form-label { display:block; font-size:11px; font-weight:600; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.4px; margin-bottom:6px; }
-        .config-form-label code { color: var(--primary); background: rgba(59,130,246,0.1); padding: 1px 4px; border-radius: 3px; font-size: 10px; }
+        .config-form-label code { color: var(--primary); background: rgba(var(--info-rgb),0.1); padding: 1px 4px; border-radius: 3px; font-size: 10px; }
         .config-form-input { width:100%; padding:9px 12px; background-color:var(--bg); border:1px solid var(--border); border-radius:var(--radius); color:var(--text); font-size:13px; font-family:inherit; transition:border-color 0.2s ease, box-shadow 0.2s ease; }
-        .config-form-input:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 1px rgba(59,130,246,0.3); }
+        .config-form-input:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 1px rgba(var(--info-rgb),0.3); }
         .config-form-input:disabled { opacity: 0.55; cursor: not-allowed; }
         .config-form-textarea { resize: vertical; min-height: 90px; font-family: 'SF Mono', 'Courier New', monospace; font-size: 12px; line-height: 1.5; }
         .config-form-row { display: flex; gap: 12px; }
@@ -1165,8 +1165,8 @@ export function ClusterConfigPanel() {
         .config-form-checkbox-row { display: flex; gap: 24px; margin-bottom: 14px; }
         .config-form-checkbox { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
         .config-form-checkbox input { accent-color: var(--primary); }
-        .config-form-hint { background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.15); border-radius: var(--radius); padding: 9px 12px; font-size: 12px; color: var(--text-secondary); margin-bottom: 14px; }
-        .config-form-error { background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); border-radius:var(--radius); padding:10px 14px; font-size:13px; color:var(--danger); margin-bottom:12px; }
+        .config-form-hint { background: rgba(var(--info-rgb),0.06); border: 1px solid rgba(var(--info-rgb),0.15); border-radius: var(--radius); padding: 9px 12px; font-size: 12px; color: var(--text-secondary); margin-bottom: 14px; }
+        .config-form-error { background:rgba(var(--danger-rgb),0.1); border:1px solid rgba(var(--danger-rgb),0.3); border-radius:var(--radius); padding:10px 14px; font-size:13px; color:var(--danger); margin-bottom:12px; }
         .config-section .dashboard-compact-bar { margin-bottom:20px; }
         @media (max-width: 640px) {
           .config-form-row { flex-direction: column; gap: 0; }

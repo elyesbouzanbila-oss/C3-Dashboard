@@ -182,7 +182,7 @@ export function IpamPanel() {
                             title={`Network bit ${i + 1}`}
                             style={{
                               flex: 1, height: 10, borderRadius: 2,
-                              backgroundColor: 'rgba(59, 130, 246, 0.5)',
+                              backgroundColor: 'rgba(var(--info-rgb), 0.5)',
                               transition: 'background-color 0.2s ease',
                             }}
                           />
@@ -196,7 +196,7 @@ export function IpamPanel() {
                               title={`Host bit ${i + 1}`}
                               style={{
                                 flex: 1, height: 10, borderRadius: 2,
-                                backgroundColor: 'rgba(16, 185, 129, 0.35)',
+                                backgroundColor: 'rgba(var(--success-rgb), 0.35)',
                                 transition: 'background-color 0.2s ease',
                               }}
                             />
@@ -381,7 +381,7 @@ export function IpamPanel() {
         .ipam-heat-block:hover {
           transform: scale(1.25);
           opacity: 1 !important;
-          box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
+          box-shadow: 0 0 8px rgba(var(--info-rgb), 0.4);
         }
         .cidr-visual-bar {
           display: flex;
@@ -399,10 +399,10 @@ export function IpamPanel() {
           opacity: 0.8;
         }
         .cidr-bit-network {
-          background-color: rgba(59, 130, 246, 0.5);
+          background-color: rgba(var(--info-rgb), 0.5);
         }
         .cidr-bit-host {
-          background-color: rgba(16, 185, 129, 0.35);
+          background-color: rgba(var(--success-rgb), 0.35);
         }
         @media (max-width: 768px) {
           .ipam-block-heatmap {

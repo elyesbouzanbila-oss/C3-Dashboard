@@ -251,38 +251,38 @@ export function CniTopologyPanel() {
         {/* ── Compact Stats Bar (dashboard-compact-bar pattern) ── */}
         <div className="dashboard-compact-bar stagger-item" style={{ animationDelay: '0s' }}>
           <div className="dashboard-mini-stat">
-            <span className="dashboard-mini-stat-icon" style={{ color: '#3B82F6' }}>
+            <span className="dashboard-mini-stat-icon" style={{ color: 'var(--info)' }}>
               <Icon name="server" size={16} />
             </span>
             <div className="dashboard-mini-stat-content">
-              <span className="dashboard-mini-stat-value" style={{ color: '#3B82F6' }}>{nodeCount}</span>
+              <span className="dashboard-mini-stat-value" style={{ color: 'var(--info)' }}>{nodeCount}</span>
               <span className="dashboard-mini-stat-label">Nodes</span>
             </div>
           </div>
           <div className="dashboard-mini-stat">
-            <span className="dashboard-mini-stat-icon" style={{ color: '#10B981' }}>
+            <span className="dashboard-mini-stat-icon" style={{ color: 'var(--success)' }}>
               <Icon name="box" size={16} />
             </span>
             <div className="dashboard-mini-stat-content">
-              <span className="dashboard-mini-stat-value" style={{ color: '#10B981' }}>{pods.length}</span>
+              <span className="dashboard-mini-stat-value" style={{ color: 'var(--success)' }}>{pods.length}</span>
               <span className="dashboard-mini-stat-label">Pods</span>
             </div>
           </div>
           <div className="dashboard-mini-stat">
-            <span className="dashboard-mini-stat-icon" style={{ color: '#8B5CF6' }}>
+            <span className="dashboard-mini-stat-icon" style={{ color: 'var(--purple)' }}>
               <Icon name="git-branch" size={16} />
             </span>
             <div className="dashboard-mini-stat-content">
-              <span className="dashboard-mini-stat-value" style={{ color: '#8B5CF6' }}>{bgpPeerCount}</span>
+              <span className="dashboard-mini-stat-value" style={{ color: 'var(--purple)' }}>{bgpPeerCount}</span>
               <span className="dashboard-mini-stat-label">BGP Peers</span>
             </div>
           </div>
           <div className="dashboard-mini-stat">
-            <span className="dashboard-mini-stat-icon" style={{ color: '#06B6D4' }}>
+            <span className="dashboard-mini-stat-icon" style={{ color: 'var(--aqua)' }}>
               <Icon name="layers" size={16} />
             </span>
             <div className="dashboard-mini-stat-content">
-              <span className="dashboard-mini-stat-value" style={{ color: '#06B6D4' }}>{overlayCount}</span>
+              <span className="dashboard-mini-stat-value" style={{ color: 'var(--aqua)' }}>{overlayCount}</span>
               <span className="dashboard-mini-stat-label">Overlay Links</span>
             </div>
           </div>
@@ -403,7 +403,7 @@ export function CniTopologyPanel() {
               key={ns}
               style={{
                 backgroundColor: getNsColor(ns),
-                color: '#fff',
+                color: 'var(--on-ns)',
                 padding: '3px 10px',
                 borderRadius: '12px',
                 fontSize: '12px',
@@ -428,7 +428,7 @@ export function CniTopologyPanel() {
             aria-expanded={showPods}
           >
             <div className="dashboard-card-header-left">
-              <Icon name="box" size={16} style={{ color: '#10B981' }} />
+              <Icon name="box" size={16} style={{ color: 'var(--success)' }} />
               <span>Pods</span>
               <span className="dashboard-card-sub" style={{ padding: 0, marginTop: 0 }}>
                 {filteredPods.length}{inventoryFilter ? ` / ${pods.length}` : ''}
@@ -459,7 +459,7 @@ export function CniTopologyPanel() {
                       <td>
                         <span className="namespace-badge-cell" style={{
                           backgroundColor: getNsColor(p.namespace),
-                          color: '#fff',
+                          color: 'var(--on-ns)',
                           padding: '2px 8px',
                           borderRadius: '8px',
                           fontSize: '11px',
@@ -495,7 +495,7 @@ export function CniTopologyPanel() {
             aria-expanded={showServices}
           >
             <div className="dashboard-card-header-left">
-              <Icon name="zap" size={16} style={{ color: '#8B5CF6' }} />
+              <Icon name="zap" size={16} style={{ color: 'var(--purple)' }} />
               <span>Services</span>
               <span className="dashboard-card-sub" style={{ padding: 0, marginTop: 0 }}>
                 {filteredServices.length}{inventoryFilter ? ` / ${services.length}` : ''}
@@ -525,7 +525,7 @@ export function CniTopologyPanel() {
                       <td>
                         <span className="namespace-badge-cell" style={{
                           backgroundColor: getNsColor(s.namespace),
-                          color: '#fff',
+                          color: 'var(--on-ns)',
                           padding: '2px 8px',
                           borderRadius: '8px',
                           fontSize: '11px',
@@ -647,10 +647,10 @@ function PhaseBadge({ phase }: { phase: string }) {
     Unknown: 'var(--text-tertiary, #94A3B8)',
   }
   const bgMap: Record<string, string> = {
-    Running: 'rgba(34, 197, 94, 0.1)',
-    Pending: 'rgba(245, 158, 11, 0.1)',
+    Running: 'var(--success-light)',
+    Pending: 'var(--warning-light)',
     Succeeded: 'rgba(148, 163, 184, 0.1)',
-    Failed: 'rgba(239, 68, 68, 0.1)',
+    Failed: 'var(--danger-light)',
     Unknown: 'rgba(148, 163, 184, 0.1)',
   }
   const color = colorMap[phase] || colorMap.Unknown

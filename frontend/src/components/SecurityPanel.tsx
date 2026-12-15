@@ -120,7 +120,7 @@ export function SecurityPanel() {
           </div>
         </div>
         <div className="security-stat-card stagger-item gradient-border-card">
-          <div className="security-stat-icon" style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: 'var(--warning)' }}>
+          <div className="security-stat-icon" style={{ backgroundColor: 'var(--warning-light)', color: 'var(--warning)' }}>
             <Icon name="server" size={24} />
           </div>
           <div className="security-stat-content">
@@ -318,7 +318,7 @@ export function SecurityPanel() {
                       <span className="rbac-detail-value">
                         <span style={{
                           backgroundColor: getNsColor(p.namespace),
-                          color: '#fff',
+                          color: 'var(--on-ns)',
                           padding: '1px 8px',
                           borderRadius: '4px',
                           fontSize: '11px',

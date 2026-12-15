@@ -156,16 +156,16 @@ describe('formatCPU', () => {
 // ───── getNsColor ─────────────────────────────────────────────────
 describe('getNsColor', () => {
   it('returns known namespace colors', () => {
-    expect(getNsColor('kube-system')).toBe('#ec4899')
-    expect(getNsColor('production')).toBe('#10B981')
-    expect(getNsColor('monitoring')).toBe('#06B6D4')
-    expect(getNsColor('default')).toBe('#8b5cf6')
+    expect(getNsColor('kube-system')).toBe('var(--ns-kube-system)')
+    expect(getNsColor('production')).toBe('var(--ns-production)')
+    expect(getNsColor('monitoring')).toBe('var(--ns-monitoring)')
+    expect(getNsColor('default')).toBe('var(--ns-default)')
   })
 
   it('returns fallback color for unknown namespaces', () => {
-    expect(getNsColor('unknown')).toBe('#6366F1')
-    expect(getNsColor('staging')).toBe('#6366F1')
-    expect(getNsColor('')).toBe('#6366F1')
+    expect(getNsColor('unknown')).toBe('var(--ns-fallback)')
+    expect(getNsColor('staging')).toBe('var(--ns-fallback)')
+    expect(getNsColor('')).toBe('var(--ns-fallback)')
   })
 
   it('has NS_COLORS entries matching getNsColor', () => {

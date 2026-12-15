@@ -62,29 +62,29 @@ interface ServiceExposure {
 
 // ─── Color palette ──────────────────────────────────────────────
 const COLORS = {
-  master: '#EC4899',
-  worker: '#3B82F6',
-  service: '#8B5CF6',
-  danger: '#EF4444',
+  master: 'var(--topo-master)',
+  worker: 'var(--topo-worker)',
+  service: 'var(--topo-service)',
+  danger: 'var(--danger)',
 } as const
 
 // Keep the canonical namespace colors, then spread other namespaces over
 // distinct hues so pods from different namespaces stay visually grouped.
 const NS_FALLBACK_PALETTE = [
-  '#6366F1',
-  '#0EA5E9',
-  '#14B8A6',
-  '#F59E0B',
-  '#F472B6',
-  '#A3E635',
-  '#FB7185',
-  '#38BDF8',
-  '#C084FC',
-  '#FB923C',
+  'var(--ns-fallback)',
+  'var(--info)',
+  'var(--aqua)',
+  'var(--primary)',
+  'var(--purple)',
+  'var(--success)',
+  'var(--warning)',
+  'var(--info)',
+  'var(--purple)',
+  'var(--warning)',
 ]
 
 function getNamespaceColor(ns?: string): string {
-  if (!ns) return '#6366F1'
+  if (!ns) return 'var(--ns-fallback)'
   if (NS_COLORS[ns]) return NS_COLORS[ns]
   let hash = 0
   for (let i = 0; i < ns.length; i++) {
@@ -752,7 +752,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
         <div className="stat">
           <span className="stat-dot pod-dot" />
           <div className="stat-content">
-            <span className="stat-value" style={{ color: '#10B981' }}>{podNodes.length}</span>
+            <span className="stat-value" style={{ color: 'var(--success)' }}>{podNodes.length}</span>
             <span className="stat-label">Pod{podNodes.length !== 1 ? 's' : ''}</span>
           </div>
         </div>
@@ -835,7 +835,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
                 orient="auto"
                 markerUnits="userSpaceOnUse"
               >
-                <path d="M 0 0 L 7 3.5 L 0 7 z" fill="#FBBF24" />
+                <path d="M 0 0 L 7 3.5 L 0 7 z" fill="var(--topo-amber)" />
               </marker>
             </defs>
             {edgePaths.map(path => {

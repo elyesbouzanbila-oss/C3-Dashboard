@@ -15,16 +15,39 @@ textarea {
 :root {
   /* Night-Watch Signal Station — deep sea-navy + beacon amber.
      The lighthouse brand: the amber is the *signal*, navy is the night. */
+  --primary-rgb: 230, 181, 102;
   --primary: #e6b566;          /* beacon gold — interactive signal */
   --primary-hover: #f0c87a;
-  --primary-light: rgba(230, 181, 102, 0.12);
+  --primary-light: rgba(var(--primary-rgb), 0.12);
+  --primary-deep: #b98a3e;
+  --on-primary: var(--on-primary);
+  --success-rgb: 61, 220, 151;
   --success: #3ddc97;          /* all clear */
-  --success-light: rgba(61, 220, 151, 0.15);
+  --success-light: rgba(var(--success-rgb), 0.15);
+  --warning-rgb: 242, 112, 79;
   --warning: #f2704f;          /* caution (orange-red, distinct from gold) */
-  --warning-light: rgba(242, 112, 79, 0.15);
+  --warning-light: rgba(var(--warning-rgb), 0.15);
+  --warning-hover: #d97706;
+  --danger-rgb: 239, 68, 68;
   --danger: #ef4444;
-  --danger-light: rgba(239, 68, 68, 0.15);
+  --danger-light: rgba(var(--danger-rgb), 0.15);
+  --info-rgb: 90, 180, 217;
   --info: #5ab4d9;             /* sky — night horizon */
+  --info-light: rgba(var(--info-rgb), 0.15);
+  --purple-rgb: 139, 92, 246;
+  --purple: #8b5cf6;
+  --purple-light: rgba(var(--purple-rgb), 0.15);
+  --aqua-rgb: 6, 182, 212;
+  --aqua: #06b6d4;
+  --aqua-light: rgba(var(--aqua-rgb), 0.15);
+
+  /* Namespace badge colors */
+  --ns-kube-system: #ec4899;
+  --ns-production: #10B981;
+  --ns-monitoring: #06B6D4;
+  --ns-default: #8b5cf6;
+  --ns-fallback: #6366F1;
+  --on-ns: #ffffff;
 
   --bg: #0a1122;
   --surface: #101b33;
@@ -34,6 +57,8 @@ textarea {
   --text: #e8eef7;
   --text-secondary: #9fb0cd;
   --text-tertiary: #6d7f9f;
+  --overlay-bg: rgba(10, 17, 34, 0.9);
+  color-scheme: dark;
 
   --radius: 8px;
   --radius-lg: 12px;
@@ -54,6 +79,54 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* ─── Gruvbox theme ──────────────────────────────────────────── */
+[data-theme="gruvbox"] {
+  --primary-rgb: 250, 189, 47;
+  --primary: #fabd2f;
+  --primary-hover: #ffd166;
+  --primary-light: rgba(var(--primary-rgb), 0.14);
+  --primary-deep: #d79921;
+  --on-primary: #282828;
+  --success-rgb: 184, 187, 38;
+  --success: #b8bb26;
+  --success-light: rgba(var(--success-rgb), 0.16);
+  --warning-rgb: 254, 128, 25;
+  --warning: #fe8019;
+  --warning-light: rgba(var(--warning-rgb), 0.16);
+  --warning-hover: #ff9a4d;
+  --danger-rgb: 251, 73, 52;
+  --danger: #fb4934;
+  --danger-light: rgba(var(--danger-rgb), 0.16);
+  --info-rgb: 131, 165, 152;
+  --info: #83a598;
+  --info-light: rgba(var(--info-rgb), 0.16);
+  --purple-rgb: 211, 134, 155;
+  --purple: #d3869b;
+  --purple-light: rgba(var(--purple-rgb), 0.16);
+  --aqua-rgb: 142, 192, 124;
+  --aqua: #8ec07c;
+  --aqua-light: rgba(var(--aqua-rgb), 0.16);
+
+  --ns-kube-system: #d3869b;
+  --ns-production: #b8bb26;
+  --ns-monitoring: #8ec07c;
+  --ns-default: #fabd2f;
+  --ns-fallback: #83a598;
+  --on-ns: #1d2021;
+
+  --bg: #1d2021;
+  --surface: #282828;
+  --surface-hover: #32302f;
+  --border: #3c3836;
+  --border-hover: #504945;
+  --text: #ebdbb2;
+  --text-secondary: #bdae93;
+  --text-tertiary: #928374;
+  --overlay-bg: rgba(29, 32, 33, 0.92);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
 #root {
   width: 100%;
   min-height: 100vh;
@@ -68,7 +141,7 @@ body {
 /* ─── Header ──────────────────────────────────────────────────── */
 .header {
   background:
-    radial-gradient(900px 160px at 12% -80%, rgba(230, 181, 102, 0.05), transparent 60%),
+    radial-gradient(900px 160px at 12% -80%, rgba(var(--primary-rgb), 0.05), transparent 60%),
     var(--surface);
   border-bottom: 1px solid var(--border);
   padding: 16px 30px;
@@ -79,7 +152,7 @@ body {
 
 @media (hover: hover) {
   .header:hover .header-logo {
-    filter: drop-shadow(0 0 16px rgba(230, 181, 102, 0.65));
+    filter: drop-shadow(0 0 16px rgba(var(--primary-rgb), 0.65));
     transform: translateY(-1px);
   }
 }
@@ -221,7 +294,7 @@ body {
 .tab.active {
   color: var(--primary);
   border-bottom-color: var(--primary);
-  text-shadow: 0 0 16px rgba(230, 181, 102, 0.4);
+  text-shadow: 0 0 16px rgba(var(--primary-rgb), 0.4);
 }
 
 .tab-icon svg {
@@ -248,7 +321,7 @@ body {
   position: relative;
   scroll-behavior: smooth;
   background:
-    radial-gradient(1100px 340px at 50% -140px, rgba(90, 180, 217, 0.05), transparent 65%),
+    radial-gradient(1100px 340px at 50% -140px, rgba(var(--info-rgb), 0.05), transparent 65%),
     var(--bg);
 }
 
@@ -367,7 +440,7 @@ a:focus-visible {
   gap: 12px;
   color: var(--text-secondary);
   font-size: 15px;
-  background-color: rgba(10, 17, 34, 0.9);
+  background-color: var(--overlay-bg);
   z-index: 10;
   backdrop-filter: blur(2px);
 }
@@ -482,7 +555,7 @@ a:focus-visible {
 
 @keyframes dataFlash {
   0% {
-    box-shadow: inset 0 0 0 1px rgba(230, 181, 102, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(var(--primary-rgb), 0.14);
   }
   100% {
     box-shadow: inset 0 0 0 1px transparent;
@@ -645,7 +718,7 @@ a:focus-visible {
 
 .dashboard-card-hero.is-degraded {
   background:
-    radial-gradient(600px 220px at 88% 40%, rgba(242, 112, 79, 0.07) 0%, transparent 60%),
+    radial-gradient(600px 220px at 88% 40%, rgba(var(--warning-rgb), 0.07) 0%, transparent 60%),
     var(--surface);
 }
 
@@ -679,7 +752,7 @@ a:focus-visible {
 }
 
 .dashboard-card-hero.is-degraded .dashboard-hero-donut::before {
-  --hero-glow: rgba(242, 112, 79, 0.18);
+  --hero-glow: rgba(var(--warning-rgb), 0.18);
 }
 
 @keyframes heroDonutPulse {
@@ -741,8 +814,8 @@ a:focus-visible {
 }
 
 @keyframes pulse-threat {
-  0%, 100% { box-shadow: 0 0 4px rgba(239, 68, 68, 0.3); }
-  50% { box-shadow: 0 0 12px rgba(239, 68, 68, 0.6); }
+  0%, 100% { box-shadow: 0 0 4px rgba(var(--danger-rgb), 0.3); }
+  50% { box-shadow: 0 0 12px rgba(var(--danger-rgb), 0.6); }
 }
 
 .dashboard-header h2 {
@@ -955,7 +1028,7 @@ a:focus-visible {
 
 .label {
   background-color: var(--primary-light);
-  border: 1px solid rgba(230, 181, 102, 0.35);
+  border: 1px solid rgba(var(--primary-rgb), 0.35);
   color: var(--primary);
   padding: 3px 8px;
   border-radius: 4px;
@@ -1020,7 +1093,7 @@ a:focus-visible {
 
 .admin-badge {
   background-color: var(--warning);
-  color: #000;
+  color: var(--on-primary);
   padding: 3px 8px;
   border-radius: 4px;
   font-size: 10px;
@@ -1177,7 +1250,7 @@ a:focus-visible {
 
 .security-search:focus-within {
   border-color: var(--primary);
-  box-shadow: 0 0 0 1px rgba(230, 181, 102, 0.3);
+  box-shadow: 0 0 0 1px rgba(var(--primary-rgb), 0.3);
 }
 
 .security-search-icon {
@@ -1253,7 +1326,7 @@ a:focus-visible {
 .security-chip.active {
   background-color: var(--primary);
   border-color: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
 }
 
 .security-chip.chip-danger.active {
@@ -1292,7 +1365,7 @@ a:focus-visible {
   align-items: center;
   gap: 4px;
   background-color: var(--warning);
-  color: #000;
+  color: var(--on-primary);
   padding: 3px 8px;
   border-radius: 4px;
   font-size: 10px;
@@ -1461,24 +1534,24 @@ a:focus-visible {
 }
 
 .privileged-card.risk-critical {
-  background-color: rgba(239, 68, 68, 0.12);
-  border: 1.5px solid rgba(239, 68, 68, 0.6);
-  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.15);
+  background-color: rgba(var(--danger-rgb), 0.12);
+  border: 1.5px solid rgba(var(--danger-rgb), 0.6);
+  box-shadow: 0 0 0 1px rgba(var(--danger-rgb), 0.15);
 }
 
 .privileged-card.risk-high {
   background-color: var(--warning-light);
-  border: 1.5px solid rgba(242, 112, 79, 0.5);
+  border: 1.5px solid rgba(var(--warning-rgb), 0.5);
 }
 
 .privileged-card.risk-critical:hover {
   border-color: var(--danger);
-  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.4), var(--shadow-hover);
+  box-shadow: 0 0 0 1px rgba(var(--danger-rgb), 0.4), var(--shadow-hover);
 }
 
 .privileged-card.risk-high:hover {
   border-color: var(--warning);
-  box-shadow: 0 0 0 1px rgba(242, 112, 79, 0.3), var(--shadow-hover);
+  box-shadow: 0 0 0 1px rgba(var(--warning-rgb), 0.3), var(--shadow-hover);
 }
 
 .risk-badge.risk-critical {
@@ -1488,15 +1561,15 @@ a:focus-visible {
 
 .risk-badge.risk-high {
   background-color: var(--warning);
-  color: #000;
+  color: var(--on-primary);
 }
 
 .risk-factor.factor-privileged {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background-color: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background-color: rgba(var(--danger-rgb), 0.15);
+  border: 1px solid rgba(var(--danger-rgb), 0.4);
 }
 
 .risk-factor.factor-root {
@@ -1504,7 +1577,7 @@ a:focus-visible {
   align-items: center;
   gap: 4px;
   background-color: var(--warning-light);
-  border-color: rgba(242, 112, 79, 0.4);
+  border-color: rgba(var(--warning-rgb), 0.4);
   color: var(--warning);
 }
 
@@ -1516,7 +1589,7 @@ a:focus-visible {
 
 .privileged-card {
   background-color: var(--danger-light);
-  border: 1.5px solid rgba(239, 68, 68, 0.4);
+  border: 1.5px solid rgba(var(--danger-rgb), 0.4);
   border-radius: var(--radius);
   padding: 18px;
   transition: all 0.25s ease;
@@ -1524,7 +1597,7 @@ a:focus-visible {
 
 .privileged-card:hover {
   border-color: var(--danger);
-  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.3);
+  box-shadow: 0 0 0 1px rgba(var(--danger-rgb), 0.3);
 }
 
 .risk-badge {
@@ -1543,12 +1616,12 @@ a:focus-visible {
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid rgba(239, 68, 68, 0.3);
+  border-top: 1px solid rgba(var(--danger-rgb), 0.3);
 }
 
 .risk-factor {
   background-color: var(--danger-light);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  border: 1px solid rgba(var(--danger-rgb), 0.4);
   color: var(--danger);
   padding: 3px 8px;
   border-radius: 4px;
@@ -1618,22 +1691,22 @@ a:focus-visible {
 }
 
 .threat-card.critical {
-  border-left-color: #ff4d4d;
-  background-color: rgba(255, 77, 77, 0.05);
+  border-left-color: var(--danger);
+  background-color: rgba(var(--danger-rgb), 0.05);
 }
 
 .threat-card.high {
-  border-left-color: #ff9933;
+  border-left-color: var(--warning);
   background-color: rgba(255, 153, 51, 0.05);
 }
 
 .threat-card.medium {
-  border-left-color: #ffcc00;
+  border-left-color: var(--primary);
   background-color: rgba(255, 204, 0, 0.05);
 }
 
 .threat-card.warning {
-  border-left-color: #ffdd66;
+  border-left-color: var(--primary-hover);
   background-color: rgba(255, 221, 102, 0.05);
 }
 
@@ -1802,7 +1875,7 @@ a:focus-visible {
 
 .duration-btn.active {
   background-color: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
 }
 
 .monitoring-chart canvas {
@@ -1942,7 +2015,7 @@ a:focus-visible {
 .coverage-view-btn.active {
   background-color: var(--primary);
   border-color: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
 }
 
 .coverage-view-btn svg {
@@ -2136,7 +2209,7 @@ a:focus-visible {
 .coverage-ns-bar-fill {
   height: 100%;
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--success), #34d399);
+  background: linear-gradient(90deg, var(--success), var(--aqua));
   transition: width 0.8s ease;
 }
 
@@ -2166,11 +2239,11 @@ a:focus-visible {
 }
 
 .coverage-row-exposed {
-  background-color: rgba(239, 68, 68, 0.04) !important;
+  background-color: rgba(var(--danger-rgb), 0.04) !important;
 }
 
 .coverage-row-exposed:hover td {
-  background-color: rgba(239, 68, 68, 0.08) !important;
+  background-color: rgba(var(--danger-rgb), 0.08) !important;
 }
 
 .coverage-ns-tag {
@@ -2473,7 +2546,7 @@ a:focus-visible {
 .diagnostics-input:focus {
   border-color: var(--primary);
   outline: none;
-  box-shadow: 0 0 0 1px rgba(230, 181, 102, 0.3);
+  box-shadow: 0 0 0 1px rgba(var(--primary-rgb), 0.3);
 }
 
 .diagnostics-target-type {
@@ -2490,7 +2563,7 @@ a:focus-visible {
   width: 100%;
   padding: 12px 20px;
   background-color: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
   border: none;
   border-radius: var(--radius);
   font-size: 14px;
@@ -2661,21 +2734,21 @@ a:focus-visible {
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary), #b98a3e);
+  background: linear-gradient(135deg, var(--primary), var(--primary-deep));
   border: none;
-  color: #fff;
+  color: var(--on-primary);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 16px rgba(230, 181, 102, 0.35);
+  box-shadow: 0 4px 16px rgba(var(--primary-rgb), 0.35);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   z-index: 1000;
 }
 
 .chat-toggle:hover {
   transform: scale(1.1);
-  box-shadow: 0 6px 24px rgba(230, 181, 102, 0.45);
+  box-shadow: 0 6px 24px rgba(var(--primary-rgb), 0.45);
 }
 
 .chat-toggle:active {
@@ -2885,8 +2958,8 @@ a:focus-visible {
 }
 
 .chat-msg-assistant .chat-msg-avatar {
-  background: linear-gradient(135deg, var(--primary), #b98a3e);
-  color: #fff;
+  background: linear-gradient(135deg, var(--primary), var(--primary-deep));
+  color: var(--on-primary);
 }
 
 .chat-msg-user .chat-msg-avatar {
@@ -2914,7 +2987,7 @@ a:focus-visible {
 
 .chat-msg-user .chat-msg-text {
   background: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
   border-bottom-right-radius: 4px;
 }
 
@@ -2923,7 +2996,7 @@ a:focus-visible {
 }
 
 .chat-msg-assistant .chat-msg-text strong {
-  color: #818cf8;
+  color: var(--info);
 }
 
 .chat-msg-text code {
@@ -3040,7 +3113,7 @@ a:focus-visible {
   border-radius: 50%;
   border: none;
   background: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -3431,7 +3504,7 @@ a:focus-visible {
   gap: 4px;
   padding: 3px 8px;
   background: var(--warning-light);
-  border: 1px solid rgba(242, 112, 79, 0.3);
+  border: 1px solid rgba(var(--warning-rgb), 0.3);
   border-radius: 4px;
   font-size: 10px;
   font-weight: 600;
@@ -3443,6 +3516,33 @@ a:focus-visible {
   font-size: 12px;
   color: var(--text-tertiary);
   font-family: var(--font-mono);
+}
+
+.topbar-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.topbar-theme-btn svg {
+  flex-shrink: 0;
+}
+
+.topbar-theme-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  background-color: var(--primary-light);
 }
 
 .topbar-refresh-btn {
@@ -3533,7 +3633,7 @@ a:focus-visible {
 
 .network-subnav-item.active {
   background: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
 }
 
 .network-subnav-icon {
@@ -3687,8 +3787,8 @@ a:focus-visible {
 }
 
 .dashboard-metric-icon.purple {
-  background: rgba(139, 92, 246, 0.15);
-  color: #8B5CF6;
+  background: rgba(var(--purple-rgb), 0.15);
+  color: var(--purple);
 }
 
 .dashboard-metric-icon.warning {
@@ -3697,7 +3797,7 @@ a:focus-visible {
 }
 
 .dashboard-metric-icon.info {
-  background: rgba(90, 180, 217, 0.15);
+  background: rgba(var(--info-rgb), 0.15);
   color: var(--info);
 }
 
@@ -3824,7 +3924,7 @@ a:focus-visible {
 
 .coverage-view-btn.active {
   background: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
 }
 
 /* ─── Data Source Badge ─────────────────────────────────────── */
@@ -3989,7 +4089,7 @@ a:focus-visible {
 
 .digest-pass {
   color: var(--info);
-  background-color: rgba(90, 180, 217, 0.12);
+  background-color: rgba(var(--info-rgb), 0.12);
 }
 
 /* Policy Impact panel */
@@ -4022,7 +4122,7 @@ a:focus-visible {
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--info);
-  background-color: rgba(90, 180, 217, 0.1);
+  background-color: rgba(var(--info-rgb), 0.1);
   padding: 1px 6px;
   border-radius: 4px;
   word-break: break-all;
@@ -4103,7 +4203,7 @@ a:focus-visible {
 
 .impact-dir.in {
   color: var(--info);
-  background-color: rgba(90, 180, 217, 0.12);
+  background-color: rgba(var(--info-rgb), 0.12);
 }
 
 .impact-dir.out {
@@ -4129,7 +4229,7 @@ a:focus-visible {
 
 .coverage-policy-tag-link:hover {
   background-color: var(--primary);
-  color: #1c1406;
+  color: var(--on-primary);
   border-color: var(--primary);
 }
 

@@ -52,6 +52,7 @@ export type IconName =
   | 'git-branch'
   | 'zap'
   | 'radio'
+  | 'palette'
 
 const ICON_PATHS: Record<IconName, { viewBox: string; paths: React.ReactNode }> = {
   'chevron-right': {
@@ -444,6 +445,17 @@ const ICON_PATHS: Record<IconName, { viewBox: string; paths: React.ReactNode }> 
       <>
         <circle cx="12" cy="12" r="6" strokeWidth="2" />
         <circle cx="12" cy="12" r="2" strokeWidth="2" />
+      </>
+    ),
+  },
+  palette: {
+    viewBox: '0 0 24 24',
+    paths: (
+      <>
+        <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" strokeWidth="2" />
+        <circle cx="7.5" cy="10.5" r="1" strokeWidth="1.5" />
+        <circle cx="12" cy="7.5" r="1" strokeWidth="1.5" />
+        <circle cx="16.5" cy="10.5" r="1" strokeWidth="1.5" />
       </>
     ),
   },

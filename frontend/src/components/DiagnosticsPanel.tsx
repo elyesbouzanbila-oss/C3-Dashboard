@@ -536,7 +536,7 @@ export function DiagnosticsPanel() {
         .diagnostics-input:focus {
           outline: none;
           border-color: var(--primary);
-          box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3);
+          box-shadow: 0 0 0 1px rgba(var(--info-rgb), 0.3);
         }
         .diagnostics-run-btn {
           width: 100%;
@@ -547,7 +547,7 @@ export function DiagnosticsPanel() {
         }
         .diagnostics-run-btn:not(:disabled) {
           background-color: var(--primary);
-          color: #fff;
+          color: var(--on-primary);
           border-color: var(--primary);
         }
         .diagnostics-run-btn:not(:disabled):hover {
@@ -628,11 +628,11 @@ export function DiagnosticsPanel() {
         .diagnostics-log-command {
           color: var(--primary);
           border-left-color: var(--primary);
-          background-color: rgba(59, 130, 246, 0.04);
+          background-color: rgba(var(--info-rgb), 0.04);
           font-family: 'SF Mono', 'Courier New', monospace;
         }
         .diagnostics-log-command:hover {
-          background-color: rgba(59, 130, 246, 0.08);
+          background-color: rgba(var(--info-rgb), 0.08);
         }
         .diagnostics-log-time {
           flex-shrink: 0;

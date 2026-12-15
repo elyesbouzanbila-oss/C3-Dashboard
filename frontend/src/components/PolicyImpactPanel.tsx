@@ -15,8 +15,8 @@ const ACTION_COLORS: Record<string, string> = {
 const ACTION_BG: Record<string, string> = {
   Allow: 'var(--success-light)',
   Deny: 'var(--danger-light)',
-  Log: 'rgba(234, 179, 8, 0.15)',
-  Pass: 'rgba(6, 182, 212, 0.15)',
+  Log: 'var(--warning-light)',
+  Pass: 'var(--aqua-light)',
 }
 
 function ActionBadge({ action }: { action: string }) {
@@ -106,22 +106,22 @@ export function PolicyImpactPanel({ initialPolicyName = '', onOpenEndpoint, onBa
           </div>
         </div>
         <div className="coverage-summary-card">
-          <div className="coverage-summary-icon" style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}>
+          <div className="coverage-summary-icon" style={{ backgroundColor: 'var(--purple-light)', color: 'var(--purple)' }}>
             <Icon name="list" size={24} />
           </div>
           <div className="coverage-summary-content">
-            <span className="coverage-summary-value" style={{ color: '#8B5CF6' }}>
+            <span className="coverage-summary-value" style={{ color: 'var(--purple)' }}>
               {impacts.reduce((sum, p) => sum + p.rules.length, 0)}
             </span>
             <span className="coverage-summary-label">Rules</span>
           </div>
         </div>
         <div className="coverage-summary-card">
-          <div className="coverage-summary-icon" style={{ backgroundColor: 'rgba(6, 182, 212, 0.15)', color: '#06B6D4' }}>
+          <div className="coverage-summary-icon" style={{ backgroundColor: 'var(--aqua-light)', color: 'var(--aqua)' }}>
             <Icon name="network" size={24} />
           </div>
           <div className="coverage-summary-content">
-            <span className="coverage-summary-value" style={{ color: '#06B6D4' }}>
+            <span className="coverage-summary-value" style={{ color: 'var(--aqua)' }}>
               {impacts.filter(p => p.type === 'GlobalNetworkPolicy').length}
             </span>
             <span className="coverage-summary-label">Global</span>
@@ -223,7 +223,7 @@ export function PolicyImpactPanel({ initialPolicyName = '', onOpenEndpoint, onBa
 
           {/* Rule breakdown */}
           {selected.rules.length === 0 ? (
-            <div className="info-banner" style={{ marginTop: '16px', padding: '10px 14px', backgroundColor: 'rgba(6, 182, 212, 0.08)', border: '1px solid rgba(6, 182, 212, 0.25)', borderRadius: '8px' }}>
+            <div className="info-banner" style={{ marginTop: '16px', padding: '10px 14px', backgroundColor: 'rgba(var(--aqua-rgb), 0.08)', border: '1px solid rgba(var(--aqua-rgb), 0.25)', borderRadius: '8px' }}>
               <Icon name="info" size={16} style={{ color: 'var(--info)', flexShrink: 0 }} />
               <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
                 This policy has no explicit rules — its effect comes from Calico's default action.

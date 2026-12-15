@@ -8,6 +8,7 @@ import { NetworkSection } from './components/NetworkSection'
 import { SecuritySection } from './components/SecuritySection'
 import { ToolsSection } from './components/ToolsSection'
 import { ChatPanel } from './components/ChatPanel'
+import { applyTheme, getStoredTheme, saveTheme, type Theme } from './theme'
 
 // ── Section definitions ───────────────────────────────────────
 interface SectionDef {
@@ -38,6 +39,14 @@ function AppContent() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [theme, setTheme] = useState<Theme>(() => getStoredTheme())
+
+  const toggleTheme = useCallback(() => {
+    const next: Theme = theme === 'gruvbox' ? 'midnight' : 'gruvbox'
+    setTheme(next)
+    applyTheme(next)
+    saveTheme(next)
+  }, [theme])
 
   // ── Manual refresh of the current view ──
   const handleRefresh = useCallback(async () => {
@@ -223,6 +232,16 @@ function AppContent() {
             <span className="topbar-section">{SECTIONS.find(s => s.id === activeSection)?.label}</span>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="topbar-theme-btn"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === 'gruvbox' ? 'Midnight' : 'Gruvbox'} theme`}
+              title={`Theme: ${theme === 'gruvbox' ? 'Gruvbox' : 'Midnight'} (click to switch)`}
+            >
+              <Icon name="palette" size={14} />
+              <span>{theme === 'gruvbox' ? 'Gruvbox' : 'Midnight'}</span>
+            </button>
             {mockSources.length > 0 && (
               <div className="topbar-demo-badge" title={`Mock data: ${mockSources.join(', ')}`}>
                 <Icon name="alert-triangle" size={12} />

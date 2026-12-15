@@ -14,8 +14,8 @@ const ACTION_COLORS: Record<string, string> = {
 const ACTION_BG: Record<string, string> = {
   Allow: 'var(--success-light)',
   Deny: 'var(--danger-light)',
-  Log: 'rgba(234, 179, 8, 0.15)',
-  Pass: 'rgba(6, 182, 212, 0.15)',
+  Log: 'var(--warning-light)',
+  Pass: 'var(--aqua-light)',
 }
 
 function ActionBadge({ actions }: { actions: string[] | null | undefined }) {
@@ -30,7 +30,7 @@ function ActionBadge({ actions }: { actions: string[] | null | undefined }) {
   // Multiple actions — show mixed
   if (actions.length > 1) {
     return (
-      <span className="badge" style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}>
+      <span className="badge" style={{ backgroundColor: 'var(--purple-light)', color: 'var(--purple)' }}>
         Mixed
       </span>
     )
@@ -119,11 +119,11 @@ export function PolicyInspectorPanel() {
           </div>
         </div>
         <div className="security-stat-card">
-          <div className="security-stat-icon" style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}>
+          <div className="security-stat-icon" style={{ backgroundColor: 'var(--purple-light)', color: 'var(--purple)' }}>
             <Icon name="network" size={24} />
           </div>
           <div className="security-stat-content">
-            <span className="security-stat-value" style={{ color: '#8B5CF6' }}>
+            <span className="security-stat-value" style={{ color: 'var(--purple)' }}>
               {policies.filter(p => p.type === 'GlobalNetworkPolicy').length}
             </span>
             <span className="security-stat-label">Global Policies</span>

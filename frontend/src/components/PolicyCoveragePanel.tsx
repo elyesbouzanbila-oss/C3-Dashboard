@@ -67,7 +67,7 @@ export function PolicyCoveragePanel() {
           syntax the analyzer can't evaluate (backend surfaces these via
           unsupported_selectors). */}
       {unsupportedList.length > 0 && (
-        <div className="info-banner" style={{ marginBottom: '16px', padding: '10px 14px', backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '8px', display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+        <div className="info-banner" style={{ marginBottom: '16px', padding: '10px 14px', backgroundColor: 'var(--warning-light)', border: '1px solid rgba(var(--warning-rgb), 0.3)', borderRadius: '8px', display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
           <Icon name="alert-triangle" size={16} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
           <span style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
             {unsupportedList.length === 1
@@ -114,11 +114,11 @@ export function PolicyCoveragePanel() {
           </div>
         </div>
         <div className="coverage-summary-card">
-          <div className="coverage-summary-icon" style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}>
+          <div className="coverage-summary-icon" style={{ backgroundColor: 'var(--purple-light)', color: 'var(--purple)' }}>
             <Icon name="globe" size={24} />
           </div>
           <div className="coverage-summary-content">
-            <span className="coverage-summary-value" style={{ color: '#8B5CF6' }}>
+            <span className="coverage-summary-value" style={{ color: 'var(--purple)' }}>
               {coverage.length > 0 ? Math.round((coveredCount / coverage.length) * 100) : 100}%
             </span>
             <span className="coverage-summary-label">Coverage Rate</span>

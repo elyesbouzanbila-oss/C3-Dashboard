@@ -172,11 +172,11 @@ export function SuperUserModal({ onAuthenticated, onCancel }: SuperUserModalProp
         .su-input:focus {
           outline: none;
           border-color: var(--warning);
-          box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3);
+          box-shadow: 0 0 0 1px rgba(var(--warning-rgb), 0.3);
         }
         .su-error {
-          background: rgba(239,68,68,0.1);
-          border: 1px solid rgba(239,68,68,0.3);
+          background: rgba(var(--danger-rgb),0.1);
+          border: 1px solid rgba(var(--danger-rgb),0.3);
           border-radius: var(--radius);
           padding: 10px 14px;
           font-size: 13px;
@@ -191,13 +191,13 @@ export function SuperUserModal({ onAuthenticated, onCancel }: SuperUserModalProp
         }
         .su-submit-btn {
           background: var(--warning) !important;
-          color: #000 !important;
+          color: var(--on-primary) !important;
           border-color: var(--warning) !important;
           font-weight: 600;
         }
         .su-submit-btn:hover {
-          background: #d97706 !important;
-          border-color: #d97706 !important;
+          background: var(--warning-hover) !important;
+          border-color: var(--warning-hover) !important;
         }
         .su-submit-btn:disabled {
           opacity: 0.6;

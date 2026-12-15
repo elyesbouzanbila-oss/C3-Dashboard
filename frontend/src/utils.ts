@@ -1,12 +1,12 @@
 // ─── Namespace Colors (canonical palette) ──────────────────────
 export const NS_COLORS: Record<string, string> = {
-  'kube-system': '#ec4899',
-  'production': '#10B981',
-  'monitoring': '#06B6D4',
-  'default': '#8b5cf6',
+  'kube-system': 'var(--ns-kube-system)',
+  'production': 'var(--ns-production)',
+  'monitoring': 'var(--ns-monitoring)',
+  'default': 'var(--ns-default)',
 }
 
-const NS_FALLBACK_COLOR = '#6366F1'
+const NS_FALLBACK_COLOR = 'var(--ns-fallback)'
 
 export function getNsColor(ns: string): string {
   return NS_COLORS[ns] || NS_FALLBACK_COLOR
@@ -130,7 +130,7 @@ export function showCopiedFeedback(element: HTMLElement) {
     left: 50%;
     transform: translateX(-50%);
     background: var(--primary, #3b82f6);
-    color: #fff;
+    color: var(--on-primary);
     font-size: 11px;
     padding: 2px 8px;
     border-radius: 4px;
