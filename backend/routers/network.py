@@ -87,8 +87,8 @@ async def get_topology(
 			# Determine role from labels
 			labels = n.metadata.labels or {}
 			role = "worker"
-			if labels.get("node-role.kubernetes.io/control-plane") == "" or \
-			   labels.get("node-role.kubernetes.io/master") == "":
+			if "node-role.kubernetes.io/control-plane" in labels or \
+			   "node-role.kubernetes.io/master" in labels:
 				role = "master"
 			node_name_to_role[name] = role
 

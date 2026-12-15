@@ -497,7 +497,7 @@ async def list_cluster_nodes(api_client=Depends(get_k8s_client)) -> Dict[str, An
                 if c.type == "Ready": ready = c.status == "True"; break
             labels = n.metadata.labels or {}
             role = "worker"
-            if labels.get("node-role.kubernetes.io/control-plane") == "" or labels.get("node-role.kubernetes.io/master") == "":
+            if "node-role.kubernetes.io/control-plane" in labels or "node-role.kubernetes.io/master" in labels:
                 role = "master"
             ip = ""
             for addr in n.status.addresses or []:
