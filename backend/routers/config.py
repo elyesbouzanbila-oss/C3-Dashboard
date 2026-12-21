@@ -8,9 +8,9 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
 from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import BaseModel, Field
-from slowapi import Limiter
 
 from dependencies import get_k8s_client, fallback_response, real_client_ip, is_mock_mode
+from routers.auth import LOGIN_LIMIT, LOGIN_LIMIT_SCOPE, login_limiter
 from services import config_service, calico_service, auth_service
 from services.audit_service import get_audit_log, log_audit
 from services.logging_service import get_logger
@@ -38,12 +38,8 @@ IP_PATTERN = r"^(?:(\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]+)$"
 #  SUPER USER AUTH
 # ═══════════════════════════════════════════════════════════════════
 
-# Rate limiter for the /auth endpoint — 5 attempts/minute per IP to blunt
-# brute-force password guessing (same pattern as the diagnostics limiter).
-# Keyed on the real client IP, not X-Forwarded-For, so rotating the header
-# cannot reset the counter (see dependencies.real_client_ip).
-auth_limiter = Limiter(key_func=real_client_ip)
-
+# Legacy password endpoint shares the login limiter/bucket with
+# POST /api/auth/login so both routes cannot be combined to double guesses.
 # Header carrying the short-lived session token minted by POST /auth.
 _TOKEN_HEADER = "X-Super-User-Token"
 
@@ -59,7 +55,7 @@ class AuthResponse(BaseModel):
 
 
 @router.post("/auth", response_model=AuthResponse)
-@auth_limiter.limit("5/minute")
+@login_limiter.shared_limit(LOGIN_LIMIT, scope=LOGIN_LIMIT_SCOPE)
 async def verify_super_user(request: Request, auth: AuthRequest) -> AuthResponse:
     """Verify the super user password and mint a short-lived signed session token.
 
@@ -122,11 +118,12 @@ async def require_super_user(
     request: Request,
     x_super_user_token: str = Header("", alias=_TOKEN_HEADER),
 ) -> str:
-    """FastAPI dependency: require a valid super-user session token for writes.
+    """FastAPI dependency: require a valid admin session for this route.
 
-    Tokens are minted by POST /api/config/auth and are valid for 15 minutes.
-    Every write operation (POST/PUT/DELETE/PATCH) is recorded in the audit log
-    with actor (client IP), action, target and outcome.
+    Both reads (secret values, audit log) and writes require an admin session.
+    Tokens are valid for 15 minutes. Every write operation (POST/PUT/DELETE/
+    PATCH) is recorded in the audit log with actor (client IP), action, target
+    and outcome; denied non-admin attempts are audited too.
 
     If SUPER_USER_PASSWORD is not set (empty), all operations are allowed
     (no-password mode) and writes are still audited.
@@ -166,7 +163,8 @@ async def require_super_user(
         await log_audit(actor, action, target, success=True)
         return
 
-    if not auth_service.verify_token(x_super_user_token, settings.SUPER_USER_PASSWORD):
+    session = auth_service.verify_session_token(x_super_user_token)
+    if not session:
         if is_write:
             actor = real_client_ip(request)
             await log_audit(
@@ -178,18 +176,32 @@ async def require_super_user(
             )
         raise HTTPException(
             status_code=401,
-            detail="Invalid or expired super user session. Re-authenticate via POST /api/config/auth.",
+            detail="Invalid or expired super user session. Log in again via POST /api/auth/login.",
+        )
+
+    if session["access"] != "admin":
+        # Read-only (viewer) accounts cannot read secret values/audit or write.
+        actor = real_client_ip(request)
+        action = _audit_action(request)
+        target = await _audit_target(request)
+        await log_audit(
+            actor, action, target, success=False,
+            error=f"user '{session['username']}' ({session['access']}) is not allowed admin-only access",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This action requires an admin role.",
         )
 
     if not is_write:
-        yield "super-user"
+        yield session["username"]
         return
 
     actor = real_client_ip(request)
     action = _audit_action(request)
     target = await _audit_target(request)
     try:
-        yield "super-user"
+        yield session["username"]
     except Exception as e:
         await log_audit(actor, action, target, success=False, error=str(e))
         raise

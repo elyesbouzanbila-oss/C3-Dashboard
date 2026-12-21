@@ -17,6 +17,10 @@ services:
       - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD:?SUPER_USER_PASSWORD is required — set a strong value}
       - TRUST_PROXY_HEADERS=true
       - K8S_MODE=${K8S_MODE:-kubeconfig}
+      # Login accounts (username, hashed password, admin/viewer role) persist here.
+      - USERS_FILE=/app/data/users.json
+    volumes:
+      - users-data:/app/data
     depends_on:
       - redis
     user: "1000:1000"
@@ -53,3 +57,4 @@ services:
 
 volumes:
   redis-data:
+  users-data:

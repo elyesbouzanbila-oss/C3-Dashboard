@@ -19,6 +19,7 @@ resources:
   - deploy-redis.yaml
   - svc-redis.yaml
   - pvc-redis.yaml
+  - pvc-users.yaml
   - networkpolicy-redis.yaml
   - networkpolicy-backend.yaml
   - networkpolicy-frontend.yaml

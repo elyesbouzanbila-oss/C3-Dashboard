@@ -119,6 +119,19 @@ class TestAuthEndpoint:
             )
         assert resp.status_code == 503, resp.text[:200]
 
+    def test_login_and_legacy_auth_share_rate_limit_bucket(self):
+        ip = {"X-Real-IP": "203.0.113.201"}
+        for _ in range(5):
+            resp = client.post(
+                "/api/auth/login",
+                json={"username": "nobody", "password": "wrong-password"},
+                headers=ip,
+            )
+            assert resp.status_code == 401
+        with patch("config.get_settings", return_value=_settings_with_password()):
+            resp = client.post("/api/config/auth", json={"password": "nope"}, headers=ip)
+        assert resp.status_code == 429, resp.text[:200]
+
 
 class TestRequireSuperUser:
     def test_write_without_token_401(self):

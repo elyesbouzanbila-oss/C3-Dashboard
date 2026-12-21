@@ -35,3 +35,6 @@ graphify-out/
 CLAUDE.md
 
 # Cluster secrets are created by setup.sh in the cluster, never in files.
+
+# Login account store (hashed passwords), created at runtime
+backend/data/

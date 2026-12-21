@@ -7,6 +7,8 @@
 #   bash setup.sh --build          # build images first (kind/minikube)
 #   bash setup.sh --demo           # try it in Docker, no cluster needed
 #   bash setup.sh my.domain.com    # use this hostname in the TLS cert
+#   bash setup.sh --user ops=secret123:admin   # create a login account
+#   bash setup.sh --remove-user ops            # remove a login account
 #
 # What it does for you:
 #   1. Checks kubectl can reach a cluster (fails with a clear message)
@@ -32,6 +34,8 @@ HOSTNAME_ARG=""
 BUILD_IMAGES=0
 DEMO_MODE=0
 DRY_RUN=0
+USER_SPECS=()
+REMOVE_USERS=()
 
 usage() {
     echo "Usage: bash setup.sh [hostname] [--build] [--demo] [--dry-run]"
@@ -39,22 +43,34 @@ usage() {
     echo "  --build      build the two images and load them (kind/minikube)"
     echo "  --demo       run locally with Docker Compose, no cluster needed"
     echo "  --dry-run    print what would happen, change nothing"
+    echo "  --user NAME=PASSWORD[:admin|viewer]  create a login account (repeatable, default viewer)"
+    echo "  --remove-user NAME                  remove a login account (repeatable)"
 }
 
-for arg in "$@"; do
+die() { echo "✘ $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+    arg="$1"
     case "$arg" in
         --build)   BUILD_IMAGES=1 ;;
         --demo)    DEMO_MODE=1 ;;
         --dry-run) DRY_RUN=1 ;;
+        --user)
+            [ $# -ge 2 ] || die "--user needs a value: NAME=PASSWORD[:admin|viewer]"
+            USER_SPECS+=("$2"); shift ;;
+        --user=*) USER_SPECS+=("${arg#--user=}") ;;
+        --remove-user)
+            [ $# -ge 2 ] || die "--remove-user needs a username"
+            REMOVE_USERS+=("$2"); shift ;;
+        --remove-user=*) REMOVE_USERS+=("${arg#--remove-user=}") ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
         *)  HOSTNAME_ARG="$arg" ;;
     esac
+    shift
 done
 HOSTNAME="${HOSTNAME_ARG:-${HOSTNAME:-dashboard.local}}"
 export NAMESPACE
-
-die() { echo "✘ $*" >&2; exit 1; }
 
 gen_password() {
     # 48 hex chars: strong, and safe in URLs and --from-literal values.
@@ -62,6 +78,75 @@ gen_password() {
         openssl rand -hex 24
     else
         od -An -N24 -tx1 /dev/urandom | tr -d ' \n'
+    fi
+}
+
+# ── User specs: NAME=PASSWORD[:admin|viewer] ─────────────────────
+USER_NAMES=()
+USER_PASSWORDS=()
+USER_ROLES=()
+validate_users() {
+    local spec name pw role un
+    if [ "${#USER_SPECS[@]}" -gt 0 ]; then
+        for spec in "${USER_SPECS[@]}"; do
+            case "$spec" in
+                *=*) ;;
+                *) die "Invalid --user '${spec}'. Use NAME=PASSWORD[:admin|viewer]" ;;
+            esac
+            name="${spec%%=*}"
+            pw="${spec#*=}"
+            role="viewer"
+            case "$pw" in
+                *:admin)  role="admin";  pw="${pw%:admin}" ;;
+                *:viewer) role="viewer"; pw="${pw%:viewer}" ;;
+            esac
+            [[ "$name" =~ ^[a-z][a-z0-9_-]{1,31}$ ]] || die "Invalid username '${name}'. Use 2-32 lowercase letters, digits, '-' or '_', starting with a letter."
+            [ "$name" != "super-user" ] || die "'super-user' is the built-in account."
+            [ "${#pw}" -ge 6 ] || die "Password for user '${name}' must have at least 6 characters."
+            USER_NAMES+=("$name")
+            USER_PASSWORDS+=("$pw")
+            USER_ROLES+=("$role")
+        done
+    fi
+    if [ "${#REMOVE_USERS[@]}" -gt 0 ]; then
+        for un in "${REMOVE_USERS[@]}"; do
+            un="$(echo "$un" | tr '[:upper:]' '[:lower:]')"
+            [ "$un" != "super-user" ] || die "'super-user' is the built-in account and cannot be removed."
+            [[ "$un" =~ ^[a-z][a-z0-9_-]{1,31}$ ]] || die "Invalid username to remove: '${un}'."
+        done
+    fi
+}
+validate_users
+
+apply_users_demo() {
+    local i
+    if [ "${#REMOVE_USERS[@]}" -gt 0 ]; then
+        for i in "${!REMOVE_USERS[@]}"; do
+            (cd "$SCRIPT_DIR" && docker compose exec -T dashboard-backend python manage_users.py remove "${REMOVE_USERS[$i]}") \
+                || echo "   ⚠ Could not remove user '${REMOVE_USERS[$i]}'."
+        done
+    fi
+    if [ "${#USER_NAMES[@]}" -gt 0 ]; then
+        for i in "${!USER_NAMES[@]}"; do
+            (cd "$SCRIPT_DIR" && docker compose exec -T dashboard-backend python manage_users.py add "${USER_NAMES[$i]}" "${USER_PASSWORDS[$i]}" --role "${USER_ROLES[$i]}") \
+                || echo "   ⚠ Could not create user '${USER_NAMES[$i]}'."
+        done
+    fi
+}
+
+apply_users_cluster() {
+    local i
+    if [ "${#REMOVE_USERS[@]}" -gt 0 ]; then
+        for i in "${!REMOVE_USERS[@]}"; do
+            kubectl exec -n "$NAMESPACE" deploy/dashboard-backend -- python manage_users.py remove "${REMOVE_USERS[$i]}" \
+                || echo "   ⚠ Could not remove user '${REMOVE_USERS[$i]}'."
+        done
+    fi
+    if [ "${#USER_NAMES[@]}" -gt 0 ]; then
+        for i in "${!USER_NAMES[@]}"; do
+            kubectl exec -n "$NAMESPACE" deploy/dashboard-backend -- python manage_users.py add "${USER_NAMES[$i]}" "${USER_PASSWORDS[$i]}" --role "${USER_ROLES[$i]}" \
+                || echo "   ⚠ Could not create user '${USER_NAMES[$i]}'."
+        done
     fi
 }
 
@@ -95,6 +180,11 @@ EOF
     # Demo only: mock data unless the user set K8S_MODE themselves.
     export K8S_MODE="${K8S_MODE:-mock}"
     (cd "$SCRIPT_DIR" && docker compose up --build -d)
+
+    if [ "${#REMOVE_USERS[@]}" -gt 0 ] || [ "${#USER_NAMES[@]}" -gt 0 ]; then
+        echo "→ Applying account changes..."
+        apply_users_demo
+    fi
 
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -283,6 +373,17 @@ else
     done
 fi
 [ -n "$TMP_OVERLAY" ] && rm -rf "$TMP_OVERLAY"
+
+# ── Login accounts (create / remove) ───────────────────────────────
+if [ "${#REMOVE_USERS[@]}" -gt 0 ] || [ "${#USER_NAMES[@]}" -gt 0 ]; then
+    echo ""
+    echo "→ Applying account changes..."
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "   [dry-run] would add/remove login accounts in the backend pod"
+    else
+        apply_users_cluster
+    fi
+fi
 
 # ── Done: print how to open it ─────────────────────────────────────
 echo ""

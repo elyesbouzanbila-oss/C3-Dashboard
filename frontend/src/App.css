@@ -3545,6 +3545,52 @@ a:focus-visible {
   background-color: var(--primary-light);
 }
 
+.topbar-signout-btn:hover {
+  color: var(--danger);
+  border-color: rgba(var(--danger-rgb), 0.4);
+  background-color: var(--danger-light);
+}
+
+.topbar-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.topbar-role-access {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.topbar-role-access.admin {
+  color: var(--warning);
+  background: var(--warning-light);
+}
+
+.topbar-role-access.viewer {
+  color: var(--info);
+  background: var(--info-light);
+}
+
+@media (max-width: 640px) {
+  .topbar-role-name {
+    display: none;
+  }
+}
+
 .topbar-refresh-btn {
   display: inline-flex;
   align-items: center;

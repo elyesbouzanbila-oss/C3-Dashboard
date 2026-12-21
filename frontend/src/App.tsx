@@ -9,6 +9,10 @@ import { SecuritySection } from './components/SecuritySection'
 import { ToolsSection } from './components/ToolsSection'
 import { ChatPanel } from './components/ChatPanel'
 import { applyTheme, getStoredTheme, saveTheme, type Theme } from './theme'
+import { LoginPage } from './LoginPage'
+import { clearSession, saveSession, useSession, type Session } from './auth'
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 // ── Section definitions ───────────────────────────────────────
 interface SectionDef {
@@ -24,7 +28,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'tools', label: 'Tools', icon: <Icon name="settings" /> },
 ]
 
-function AppContent() {
+function AppContent({ session }: { session: Session }) {
   const {
     loading, error, setError,
     activeTab,
@@ -40,6 +44,13 @@ function AppContent() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [theme, setTheme] = useState<Theme>(() => getStoredTheme())
+
+  // Tools (Diagnostics + Configure) are for admin accounts only.
+  const isAdmin = session.role === 'admin'
+  const visibleSections = useMemo(
+    () => SECTIONS.filter(section => section.id !== 'tools' || isAdmin),
+    [isAdmin],
+  )
 
   const toggleTheme = useCallback(() => {
     const next: Theme = theme === 'gruvbox' ? 'midnight' : 'gruvbox'
@@ -83,6 +94,25 @@ function AppContent() {
     return () => clearInterval(interval)
   }, [])
 
+  // Re-check the stored session: an expired token or a removed role signs out.
+  useEffect(() => {
+    if (!session.token) return
+    let cancelled = false
+    fetch(`${API_BASE_URL}/api/auth/me`, { headers: { 'X-Super-User-Token': session.token } })
+      .then(async res => {
+        if (cancelled) return
+        if (res.status === 401) { clearSession(); return }
+        if (!res.ok) return
+        const data = await res.json().catch(() => null)
+        const role = data?.data?.role
+        if (!cancelled && (role === 'admin' || role === 'viewer') && role !== session.role) {
+          saveSession({ ...session, role })
+        }
+      })
+      .catch(() => { /* backend offline: keep the session */ })
+    return () => { cancelled = true }
+  }, [session])
+
   useEffect(() => {
     silentRefresh()
     if (activeTab === 'threats') {
@@ -90,16 +120,24 @@ function AppContent() {
     }
   }, [activeTab, connectWebSocket, silentRefresh])
 
-  // Determine active section from active tab
+  // Determine active section from active tab (viewers never land on Tools)
   const activeSection = useMemo(() => {
     if (activeTab === 'dashboard') return 'overview'
     if (['cni-health', 'ipam', 'topology', 'policies'].includes(activeTab)) return 'network'
     if (['threats', 'security'].includes(activeTab)) return 'security'
-    if (['diagnostics', 'config'].includes(activeTab)) return 'tools'
+    if (['diagnostics', 'config'].includes(activeTab)) return isAdmin ? 'tools' : 'overview'
     return 'overview'
-  }, [activeTab])
+  }, [activeTab, isAdmin])
+
+  // If a viewer's active tab is a Tools tab, send them back to Overview.
+  useEffect(() => {
+    if (!isAdmin && ['diagnostics', 'config'].includes(activeTab)) {
+      setActiveTab('dashboard')
+    }
+  }, [isAdmin, activeTab, setActiveTab])
 
   const handleSectionClick = useCallback((sectionId: string) => {
+    if (sectionId === 'tools' && !isAdmin) return
     // Map section to default tab
     const defaults: Record<string, string> = {
       'overview': 'dashboard',
@@ -109,24 +147,24 @@ function AppContent() {
     }
     setMobileMenuOpen(false)
     setActiveTab(defaults[sectionId] || 'dashboard')
-  }, [setActiveTab])
+  }, [isAdmin, setActiveTab])
 
   const handleSidebarKeyDown = useCallback((e: React.KeyboardEvent) => {
-    const currentIdx = SECTIONS.findIndex(s => s.id === activeSection)
+    const currentIdx = visibleSections.findIndex(s => s.id === activeSection)
 
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault()
-        handleSectionClick(SECTIONS[(currentIdx + 1) % SECTIONS.length].id)
+        handleSectionClick(visibleSections[(currentIdx + 1) % visibleSections.length].id)
         break
       case 'ArrowUp':
         e.preventDefault()
-        handleSectionClick(SECTIONS[(currentIdx - 1 + SECTIONS.length) % SECTIONS.length].id)
+        handleSectionClick(visibleSections[(currentIdx - 1 + visibleSections.length) % visibleSections.length].id)
         break
       default:
         return
     }
-  }, [activeSection, handleSectionClick])
+  }, [activeSection, handleSectionClick, visibleSections])
 
   const threatCount = threats.length
 
@@ -166,7 +204,7 @@ function AppContent() {
         </div>
 
         <nav className="sidebar-nav" role="navigation" onKeyDown={handleSidebarKeyDown}>
-          {SECTIONS.map(section => {
+          {visibleSections.map(section => {
             const isActive = activeSection === section.id
             const hasAlert = section.id === 'security' && threatCount > 0
             return (
@@ -229,9 +267,26 @@ function AppContent() {
             >
               <Icon name="list" size={18} />
             </button>
-            <span className="topbar-section">{SECTIONS.find(s => s.id === activeSection)?.label}</span>
+            <span className="topbar-section">{visibleSections.find(s => s.id === activeSection)?.label}</span>
           </div>
           <div className="topbar-right">
+            <div className="topbar-role" title={`Signed in as ${session.username}`}>
+              <Icon name="user" size={13} />
+              <span className="topbar-role-name">{session.username}</span>
+              <span className={`topbar-role-access ${session.role}`}>
+                {session.role === 'admin' ? 'Admin' : 'Viewer'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="topbar-theme-btn topbar-signout-btn"
+              onClick={clearSession}
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <Icon name="arrow-left" size={14} />
+              <span>Sign out</span>
+            </button>
             <button
               type="button"
               className="topbar-theme-btn"
@@ -287,7 +342,7 @@ function AppContent() {
             {activeSection === 'overview' && <DashboardPanel onNavigate={setActiveTab} />}
             {activeSection === 'network' && <NetworkSection />}
             {activeSection === 'security' && <SecuritySection />}
-            {activeSection === 'tools' && <ToolsSection />}
+            {activeSection === 'tools' && isAdmin && <ToolsSection />}
           </ErrorBoundary>
         </main>
       </div>
@@ -299,9 +354,13 @@ function AppContent() {
 }
 
 export default function App() {
+  const session = useSession()
+  if (!session) {
+    return <LoginPage onLogin={saveSession} />
+  }
   return (
     <DashboardProvider>
-      <AppContent />
+      <AppContent session={session} />
     </DashboardProvider>
   )
 }

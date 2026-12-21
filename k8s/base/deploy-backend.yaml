@@ -100,6 +100,12 @@ spec:
             # is ClusterIP-only — it has no direct route from clients.
             - name: TRUST_PROXY_HEADERS
               value: "true"
+            # Login accounts (username, hashed password, admin/viewer role).
+            - name: USERS_FILE
+              value: "/app/data/users.json"
+          volumeMounts:
+            - name: users-data
+              mountPath: /app/data
           livenessProbe:
             httpGet:
               path: /healthz
@@ -123,3 +129,7 @@ spec:
             limits:
               memory: "256Mi"
               cpu: "500m"
+      volumes:
+        - name: users-data
+          persistentVolumeClaim:
+            claimName: dashboard-users-pvc

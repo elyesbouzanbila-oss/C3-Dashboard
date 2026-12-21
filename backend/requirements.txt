@@ -1,4 +1,9 @@
-fastapi>=0.109.0,<0.112.0
+# FastAPI bumped so it can pull a Starlette without known CVEs.
+fastapi>=0.168.0,<0.169.0
+# Transitive deps flagged by Docker Scout: keep them at fixed versions.
+starlette>=1.3.1
+wheel>=0.46.2
+jaraco-context>=6.1.0
 uvicorn>=0.27.0,<0.30.0
 kubernetes_asyncio>=29.0.0,<31.0.0
 httpx>=0.27.0,<0.28.0

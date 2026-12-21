@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -15,7 +16,9 @@ from routers import cni as cni_router
 from routers import security as security_router
 from routers import ai as ai_router
 from routers import config as config_router
+from routers import auth as auth_router
 from services.logging_service import get_logger
+from services.user_service import UserStoreError
 
 logger = get_logger(__name__)
 
@@ -86,6 +89,13 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
+
+@app.exception_handler(UserStoreError)
+async def _user_store_error_handler(request, exc: UserStoreError) -> JSONResponse:
+    """Fail closed (never treat a corrupt store as empty and overwrite it)."""
+    logger.error(f"User store unavailable: {exc}")
+    return JSONResponse(status_code=503, content={"detail": "User accounts are unavailable"})
+
 # CORS configuration: restrict to frontend domain only
 app.add_middleware(
     CORSMiddleware,
@@ -128,3 +138,4 @@ app.include_router(cni_router.router)
 app.include_router(security_router.router)
 app.include_router(ai_router.router)
 app.include_router(config_router.router)
+app.include_router(auth_router.router)

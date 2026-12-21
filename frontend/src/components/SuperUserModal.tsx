@@ -53,7 +53,7 @@ export function SuperUserModal({ onAuthenticated, onCancel }: SuperUserModalProp
             <Icon name="lock" size={24} />
           </div>
           <h3>Super User Required</h3>
-          <p className="su-modal-sub">This operation requires elevated privileges. Enter the super user password to continue.</p>
+          <p className="su-modal-sub">This operation requires an admin role. Enter the super-user password to continue.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="su-modal-body">

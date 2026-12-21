@@ -179,6 +179,9 @@ bash setup.sh --build          # build images first (kind/minikube)
 bash setup.sh --demo           # try it locally, no cluster needed
 bash setup.sh my.domain.com    # use this hostname in the TLS certificate
 bash setup.sh --dry-run        # show what would happen, change nothing
+bash setup.sh --user ops=secret123:admin   # create a login account
+bash setup.sh --user guest=secret123       # create a viewer account (read only)
+bash setup.sh --remove-user ops            # remove a login account
 ```
 
 `setup.sh` does everything for you, in order: checks `kubectl` can reach
@@ -192,6 +195,23 @@ Optional environment variables: `AI_API_KEY=<key>` (enables the AI
 assistant; without it the assistant stays off and nothing breaks),
 `SUPER_USER_PASSWORD=<pw>`, `IMAGE_PREFIX=ghcr.io/me/` (pull images from a
 registry), `NAMESPACE=k8s-dashboard`.
+
+### Login and accounts
+
+The dashboard opens on a login page. Enter your username and password.
+The built-in `super-user` account uses `SUPER_USER_PASSWORD` and has the admin
+role. An admin creates additional accounts with a username, a password (stored
+as a salted hash) and a role:
+
+- **Admin** — read data, change cluster resources, manage accounts.
+- **Viewer** — read data only; writes are refused by the backend and the Tools
+tab is hidden.
+
+Create and remove accounts at setup time with `--user NAME=PASSWORD[:admin|viewer]`
+and `--remove-user NAME` (both repeatable), or later in the dashboard under
+**Tools → Configure → Users & Access**. Only an admin account can open that
+panel. The built-in `super-user` cannot be removed, and an admin cannot remove
+the account they are signed in with.
 
 <details>
 <summary><b>Manual alternatives (what setup.sh automates)</b></summary>
@@ -437,11 +457,27 @@ Every Cluster Config write is logged with actor, action, target and result. Read
 </details>
 
 <details>
+<summary><b>Login and accounts</b></summary>
+
+<br/>
+
+| Endpoint | Method | Description | Rate limit |
+|:--|:--|:--|:--|
+| `/api/auth/login` | POST | Log in with username + password, get a session token (15-minute TTL) | 5/min |
+| `/api/auth/me` | GET | Username and role of the current session | none |
+| `/api/auth/users` | GET | List accounts and roles (admin token required) | none |
+| `/api/auth/users` | POST | Create an account with a password and role (admin token required) | none |
+| `/api/auth/users/{username}` | DELETE | Remove an account (admin token required; built-in `super-user` and your own account cannot be removed) | none |
+
+</details>
+
+<details>
 <summary><b>Cluster config (super-user)</b></summary>
 
 <br/>
 
-All write endpoints and secret-value reads require `X-Super-User-Token`.
+All write endpoints and secret-value reads require `X-Super-User-Token` from an
+admin account (the built-in super-user or an account with the admin role).
 
 | Endpoint | Method | Description | Rate limit |
 |:--|:--|:--|:--|

@@ -30,14 +30,21 @@ COPY . .
 RUN npm run build
 
 # ---- Production Stage ----
-FROM nginx:alpine
+FROM alpine:3.25
 
-# The entrypoint generates a self-signed cert when no TLS secret is
-# mounted; nginx:alpine ships without openssl.
-RUN apk add --no-cache openssl
+# Install nginx from Alpine 3.25 (not the official nginx image, which still
+# ships the vulnerable Alpine 3.24 packages and pulls libxslt). Upgrade base
+# packages first to pick up security fixes (Docker Scout findings). openssl is
+# needed because the entrypoint generates a self-signed cert when no TLS secret
+# is mounted.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache nginx openssl
 
-# Copy nginx config (with reverse proxy to backend)
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Copy nginx config (with reverse proxy to backend). Alpine's nginx.conf
+# includes /etc/nginx/http.d/*.conf inside the http block.
+COPY nginx.conf /etc/nginx/http.d/default.conf
+# The image runs as non-root (uid 101), so drop the root-only user directive.
+RUN sed -i '/^user /d' /etc/nginx/nginx.conf
 
 # Copy built assets from build stage
 COPY --from=build /app/dist /usr/share/nginx/html
@@ -54,12 +61,13 @@ EXPOSE 5173
 # path nginx/entrypoint writes at startup:
 #   /etc/nginx/ssl        — self-signed cert generation (compose dev)
 #   /usr/share/nginx/html — static assets (read) and SPA files
-#   /var/cache/nginx      — client/fastcgi temp dirs written by nginx master
+#   /var/lib/nginx        — temp dirs (client_body, proxy, ...) written by nginx
 #   /run                  — pid file (/var/run is a symlink to /run;
 #                           chown the real path, not the link)
 # Kubernetes mounts dashboard-tls at /etc/nginx/ssl (readOnly) so generation
 # is skipped there; the chown lives in the image layer and can't affect mounts.
-RUN chown -R 101:101 /etc/nginx /usr/share/nginx/html /var/cache/nginx /run /var/log/nginx
+RUN mkdir -p /run/nginx \
+    && chown -R 101:101 /etc/nginx /usr/share/nginx/html /var/lib/nginx /var/log/nginx /run /run/nginx
 USER 101
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
