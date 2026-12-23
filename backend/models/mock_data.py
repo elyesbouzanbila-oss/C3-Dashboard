@@ -469,6 +469,31 @@ MOCK_IPAM_BLOCKS = [
     }
 ]
 
+MOCK_STALE_IPAM_BLOCKS = [
+    {
+        "name": "10-244-9-0-default",
+        "cidr": "10.244.9.0/26",
+        "pool": "default-ipv4-ippool",
+        "allocations": 0,
+        "total_slots": 64,
+        "node": "worker-2",
+        "affinity": None,
+        "created_at": "2025-06-28T09:14:00Z",
+        "reason": "No allocations and no pod endpoints in CIDR",
+    },
+    {
+        "name": "10-245-0-128-infra",
+        "cidr": "10.245.0.128/26",
+        "pool": "infra-pool",
+        "allocations": 0,
+        "total_slots": 64,
+        "node": None,
+        "affinity": None,
+        "created_at": "2025-06-30T16:40:00Z",
+        "reason": "No allocations and no pod endpoints in CIDR",
+    },
+]
+
 MOCK_CNI_POLICIES = [
     {
         "name": "default-deny",
@@ -719,15 +744,8 @@ _MOCK_MATRIX_EXTRA_PODS = [
 ]
 
 
-def build_mock_policy_matrix():
-    """Build the demo policy-matrix from shared mock data using the real engine.
-
-    Runs ``compute_workload_endpoints`` + ``compute_policy_impact`` over
-    MOCK_PODS (plus a few extra demo pods) and the detailed mock policy specs,
-    so demo output matches what the live engine would produce.
-    """
-    from services.policy_engine import compute_policy_impact, compute_workload_endpoints
-
+def _mock_matrix_pod_dicts():
+    """Pod dicts used by the demo policy engines (MOCK_PODS + extra demo pods)."""
     pods = [
         {
             "name": p["name"],
@@ -739,12 +757,119 @@ def build_mock_policy_matrix():
         }
         for p in MOCK_PODS
     ]
-    pods.extend(_MOCK_MATRIX_EXTRA_PODS)
+    pods.extend(
+        {
+            "name": p["name"],
+            "namespace": p["namespace"],
+            "labels": p.get("labels", {}),
+            "node_name": p.get("node_name"),
+            "pod_ip": p.get("pod_ip"),
+            "phase": p.get("phase"),
+        }
+        for p in _MOCK_MATRIX_EXTRA_PODS
+    )
+    return pods
 
+
+def build_mock_policy_matrix():
+    """Build the demo policy-matrix from shared mock data using the real engine.
+
+    Runs ``compute_workload_endpoints`` + ``compute_policy_impact`` over
+    MOCK_PODS (plus a few extra demo pods) and the detailed mock policy specs,
+    so demo output matches what the live engine would produce.
+    """
+    from services.policy_engine import compute_policy_impact, compute_workload_endpoints
+
+    pods = _mock_matrix_pod_dicts()
     return {
         "workload_endpoints": compute_workload_endpoints(pods, MOCK_CNI_POLICY_DETAILS),
         "policy_impacts": compute_policy_impact(MOCK_CNI_POLICY_DETAILS, pods),
     }
+
+
+def build_mock_policy_simulation(draft):
+    """Simulate a draft policy over the demo pods and policies."""
+    from services.policy_simulator import simulate_policy_change
+
+    return simulate_policy_change(_mock_matrix_pod_dicts(), MOCK_CNI_POLICY_DETAILS, draft)
+
+
+def build_mock_findings(ipam_threshold: float = 80.0):
+    """Build the demo findings report.
+
+    Uses MOCK_COVERAGE for pod exposure (so the Exposed pods demo entries
+    show up) plus the mock BGP, IPAM and privileged-pod data.
+    """
+    from services.findings_service import compute_findings
+
+    pods = [
+        {
+            "name": c["pod_name"],
+            "namespace": c["namespace"],
+            "labels": c.get("labels", {}),
+        }
+        for c in MOCK_COVERAGE
+    ]
+    return compute_findings(
+        pods,
+        MOCK_CNI_POLICY_DETAILS,
+        MOCK_BGP_PEERS,
+        MOCK_IPAM_BLOCKS,
+        MOCK_PRIVILEGED,
+        coverage=MOCK_COVERAGE,
+        ipam_threshold=ipam_threshold,
+    )
+
+
+def build_mock_policy_verdict(
+    source_namespace: str,
+    source_pod: str,
+    target_namespace: str,
+    target_pod: str,
+    protocol: str = "TCP",
+    port=None,
+):
+    """Evaluate a demo policy verdict over MOCK_PODS and detailed mock policies.
+
+    Returns None when either pod is not part of the demo data.
+    """
+    from services.policy_verdict import evaluate_policy_verdict
+
+    pods = [
+        {
+            "name": p["name"],
+            "namespace": p["namespace"],
+            "labels": p.get("labels", {}),
+            "pod_ip": p.get("pod_ip"),
+            "node_name": p.get("node_name"),
+            "phase": p.get("phase"),
+        }
+        for p in MOCK_PODS
+    ]
+    pods.extend(
+        {
+            "name": p["name"],
+            "namespace": p["namespace"],
+            "labels": p.get("labels", {}),
+            "pod_ip": p.get("pod_ip"),
+            "node_name": p.get("node_name"),
+            "phase": p.get("phase"),
+        }
+        for p in _MOCK_MATRIX_EXTRA_PODS
+    )
+    source = next(
+        (p for p in pods if p["namespace"] == source_namespace and p["name"] == source_pod),
+        None,
+    )
+    target = next(
+        (p for p in pods if p["namespace"] == target_namespace and p["name"] == target_pod),
+        None,
+    )
+    if source is None or target is None:
+        return None
+    return evaluate_policy_verdict(
+        source, target, MOCK_CNI_POLICY_DETAILS, protocol=protocol, port=port
+    )
 
 
 def build_mock_topology():

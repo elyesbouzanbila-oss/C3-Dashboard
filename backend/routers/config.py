@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, s
 from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import BaseModel, Field
 
-from dependencies import get_k8s_client, fallback_response, real_client_ip, is_mock_mode
-from routers.auth import LOGIN_LIMIT, LOGIN_LIMIT_SCOPE, login_limiter
+from dependencies import get_k8s_client, fallback_response, real_client_ip
+from routers.auth import LOGIN_LIMIT, LOGIN_LIMIT_SCOPE, login_limiter, _token_meta
 from services import config_service, calico_service, auth_service
 from services.audit_service import get_audit_log, log_audit
 from services.logging_service import get_logger
@@ -45,13 +45,15 @@ _TOKEN_HEADER = "X-Super-User-Token"
 
 
 class AuthRequest(BaseModel):
-    password: str
+    password: str = Field(..., min_length=1, max_length=256)
 
 
 class AuthResponse(BaseModel):
     authenticated: bool
     message: str
-    token: Optional[str] = None
+    token: str
+    expires_at: Optional[int] = None
+    expires_in: Optional[int] = None
 
 
 @router.post("/auth", response_model=AuthResponse)
@@ -65,19 +67,21 @@ async def verify_super_user(request: Request, auth: AuthRequest) -> AuthResponse
     from config import get_settings
     settings = get_settings()
     if not settings.SUPER_USER_PASSWORD:
-        # Mirror require_super_user: with no password configured, writes are
-        # refused outside demo mode — so don't report the session as unlocked.
-        if not is_mock_mode():
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Write operations require SUPER_USER_PASSWORD to be configured",
-            )
-        return AuthResponse(authenticated=True, message="Demo mode — writes allowed without a password")
+        # Fail closed in every mode: with no configured password no admin
+        # session can be minted. Mock mode is not a bypass.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Admin operations require SUPER_USER_PASSWORD to be configured",
+        )
     actor = real_client_ip(request)
     if auth_service.passwords_match(auth.password, settings.SUPER_USER_PASSWORD):
-        token = auth_service.create_token(settings.SUPER_USER_PASSWORD)
+        token = auth_service.issue_session_token(
+            settings.SUPER_USER_PASSWORD, username="super-user", role="admin", ip=actor
+        )
         await log_audit(actor, "auth attempt", "super-user login", success=True)
-        return AuthResponse(authenticated=True, message="Authenticated", token=token)
+        return AuthResponse(
+            authenticated=True, message="Authenticated", token=token, **_token_meta(token)
+        )
     # Audit failed attempts so brute-force probes leave a forensic trail, then
     # fail with a real HTTP 401 (not a 200-with-body) so HTTP-level scanners
     # and proxies can detect failed authentication.
@@ -107,6 +111,10 @@ async def _audit_target(request: Request) -> str:
         body = await request.json()
         if isinstance(body, dict):
             name = body.get("name") or body.get("image") or ""
+            if not name and isinstance(body.get("names"), list):
+                name = ", ".join(str(n) for n in body["names"][:5])
+            if not name and body.get("all") is True:
+                name = "all stale blocks"
             if name:
                 return str(name)[:120]
     except Exception:
@@ -121,12 +129,13 @@ async def require_super_user(
     """FastAPI dependency: require a valid admin session for this route.
 
     Both reads (secret values, audit log) and writes require an admin session.
-    Tokens are valid for 15 minutes. Every write operation (POST/PUT/DELETE/
-    PATCH) is recorded in the audit log with actor (client IP), action, target
-    and outcome; denied non-admin attempts are audited too.
+    Tokens are valid for 15 minutes. Every operation is recorded in the audit
+    log with actor (client IP), action, target and outcome; denied non-admin
+    attempts are audited too.
 
-    If SUPER_USER_PASSWORD is not set (empty), all operations are allowed
-    (no-password mode) and writes are still audited.
+    If SUPER_USER_PASSWORD is not set (empty), no admin session can exist, so
+    every privileged operation is refused with 503 (fail closed, in every mode)
+    and the refusal is audited.
     """
     from config import get_settings
     settings = get_settings()
@@ -134,34 +143,19 @@ async def require_super_user(
     is_write = request.method in ("POST", "PUT", "DELETE", "PATCH")
 
     if not settings.SUPER_USER_PASSWORD:
-        # Fail closed: without a super-user password, writes are refused unless
-        # the operator explicitly opted into demo mode (K8S_MODE=mock). Reads
-        # stay allowed (and audited) so the dashboard remains readable.
-        if is_write and not is_mock_mode():
-            actor = real_client_ip(request)
-            action = _audit_action(request)
-            target = await _audit_target(request)
-            await log_audit(
-                actor, action, target, success=False,
-                error="super-user password not configured — writes refused",
-            )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Write operations require SUPER_USER_PASSWORD to be configured",
-            )
-        if not is_write:
-            yield "no-password-mode"
-            return
+        # Fail closed: without a super-user password no session can exist, so
+        # refuse writes, secret-value reads and audit reads in every mode.
         actor = real_client_ip(request)
         action = _audit_action(request)
         target = await _audit_target(request)
-        try:
-            yield "no-password-mode"
-        except Exception as e:
-            await log_audit(actor, action, target, success=False, error=str(e))
-            raise
-        await log_audit(actor, action, target, success=True)
-        return
+        await log_audit(
+            actor, action, target, success=False,
+            error="super-user password not configured — operation refused",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Admin operations require SUPER_USER_PASSWORD to be configured",
+        )
 
     session = auth_service.verify_session_token(x_super_user_token)
     if not session:

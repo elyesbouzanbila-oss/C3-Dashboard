@@ -26,121 +26,214 @@ export function CniTopologyPanel() {
   const [filterFocused, setFilterFocused] = useState(false)
   const [showPods, setShowPods] = useState(true)
   const [showServices, setShowServices] = useState(true)
+  const [namespaceFilter, setNamespaceFilter] = useState('')
+  const [nodeFilter, setNodeFilter] = useState('')
 
-  // Convert CNI topology to the format expected by Topology component
+  const hasActiveFilters = Boolean(namespaceFilter || nodeFilter)
+
+  const namespaceOptions = useMemo(() => {
+    const set = new Set<string>()
+    for (const p of pods) {
+      if (p.namespace) set.add(p.namespace)
+    }
+    for (const n of cniTopology?.nodes || []) {
+      const nodeType = n.type || 'node'
+      if ((nodeType === 'pod' || nodeType === 'service') && n.namespace && !n.id.startsWith('bgp:')) {
+        set.add(n.namespace)
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [pods, cniTopology])
+
+  const nodeOptions = useMemo(() => {
+    const set = new Set<string>()
+    for (const n of cniTopology?.nodes || []) {
+      if ((n.type || 'node') === 'node' && n.name) set.add(n.name)
+    }
+    for (const p of pods) {
+      if (p.node_name) set.add(p.node_name)
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [pods, cniTopology])
+
+  const scopedPods = useMemo(
+    () => pods.filter(p =>
+      (!namespaceFilter || p.namespace === namespaceFilter) &&
+      (!nodeFilter || p.node_name === nodeFilter)
+    ),
+    [pods, namespaceFilter, nodeFilter],
+  )
+
+  // Convert CNI topology to the format expected by Topology component.
+  // Filters keep the full map when unset, or narrow pods/services/nodes to
+  // the selected namespace and/or node while preserving their links.
   const adaptedTopology = useMemo(() => {
     const nodes: TopologyNode[] = []
     const edges: TopologyEdgeType[] = []
 
-    if (cniTopology) {
-      // Add all nodes from the topology (cluster nodes, pods, services)
-      for (const n of cniTopology.nodes) {
-        const nodeType = n.type || 'node'
-        if (nodeType === 'node') {
-          nodes.push({
-            id: n.id,
-            type: 'node' as const,
-            name: n.name,
-            role: (n.role as 'master' | 'worker') || 'worker',
-            ip: n.ip || undefined,
-            ready: n.ready ?? true,
-          })
-        } else if (nodeType === 'pod') {
-          nodes.push({
-            id: n.id,
-            type: 'pod' as const,
-            namespace: n.namespace || undefined,
-            name: n.name,
-            ip: n.ip || undefined,
-            labels: n.labels || undefined,
-            node_name: n.node_name || undefined,
-            ports: n.ports || undefined,
-          })
-        } else if (nodeType === 'service') {
-          nodes.push({
-            id: n.id,
-            type: 'service' as const,
-            namespace: n.namespace || undefined,
-            name: n.name,
-            ip: n.ip || undefined,
-            ports: n.ports || undefined,
-            service_type: n.service_type || undefined,
-            node_ports: n.node_ports || undefined,
-            external_ips: n.external_ips || undefined,
-          })
-        }
+    if (!cniTopology) return { nodes, edges }
+
+    const hasNamespaceFilter = Boolean(namespaceFilter)
+    const hasNodeFilter = Boolean(nodeFilter)
+    const nodeById = new Map(cniTopology.nodes.map(n => [n.id, n]))
+    const isServiceId = (id: string) => {
+      const n = nodeById.get(id)
+      return (n?.type || '') === 'service' && !id.startsWith('bgp:')
+    }
+    const serviceAllowed = (id: string) => {
+      if (!isServiceId(id)) return false
+      return !hasNamespaceFilter || nodeById.get(id)?.namespace === namespaceFilter
+    }
+
+    const includedPodIds = new Set<string>()
+    const includedServiceIds = new Set<string>()
+
+    for (const n of cniTopology.nodes) {
+      const nodeType = n.type || 'node'
+      if (nodeType === 'pod') {
+        if (hasNamespaceFilter && n.namespace !== namespaceFilter) continue
+        if (hasNodeFilter && n.node_name !== nodeFilter) continue
+        includedPodIds.add(n.id)
+      } else if (nodeType === 'service' && serviceAllowed(n.id)) {
+        if (!hasNodeFilter) includedServiceIds.add(n.id)
       }
+    }
 
-      // Add edges - convert to TopologyEdge format
+    // Under a node filter, keep only services connected to pods on that node.
+    if (hasNodeFilter) {
       for (const e of cniTopology.edges) {
-        if (e.type === 'bgp') {
-          // BGP edges get a label and may need synthetic BGP peer nodes
-          const edgeId = e.id || `cni-${e.source}-to-${e.target}-bgp`
-          edges.push({
-            id: edgeId,
-            source: e.source,
-            target: e.target,
-            label: 'BGP',
-          })
+        if (e.type === 'bgp' || e.type === 'overlay') continue
+        if (includedPodIds.has(e.source) && serviceAllowed(e.target)) includedServiceIds.add(e.target)
+        if (includedPodIds.has(e.target) && serviceAllowed(e.source)) includedServiceIds.add(e.source)
+      }
+    }
 
-          // If BGP peer target is a bgp:IP address, add it as a node so it renders
-          if (e.target.startsWith('bgp:')) {
-            const ip = e.target.replace('bgp:', '')
-            if (!nodes.some(n => n.id === e.target)) {
-              nodes.push({
-                id: e.target,
-                type: 'service' as const,
-                name: `BGP ${ip}`,
-                ip,
-              })
-            }
+    const hostNodeNames = new Set<string>()
+    if (hasNodeFilter) {
+      hostNodeNames.add(nodeFilter)
+    } else if (hasNamespaceFilter) {
+      for (const id of includedPodIds) {
+        const pod = nodeById.get(id)
+        if (pod?.node_name) hostNodeNames.add(pod.node_name)
+      }
+    }
+
+    const includedIds = new Set<string>([...includedPodIds, ...includedServiceIds])
+    for (const n of cniTopology.nodes) {
+      const nodeType = n.type || 'node'
+      if (nodeType !== 'node') continue
+      const includeNode = !hasNamespaceFilter && !hasNodeFilter
+        ? true
+        : hostNodeNames.has(n.name)
+      if (includeNode) includedIds.add(n.id)
+    }
+
+    // Add included nodes from the topology (cluster nodes, pods, services)
+    for (const n of cniTopology.nodes) {
+      if (!includedIds.has(n.id)) continue
+      const nodeType = n.type || 'node'
+      if (nodeType === 'node') {
+        nodes.push({
+          id: n.id,
+          type: 'node' as const,
+          name: n.name,
+          role: (n.role as 'master' | 'worker') || 'worker',
+          ip: n.ip || undefined,
+          ready: n.ready ?? true,
+        })
+      } else if (nodeType === 'pod') {
+        nodes.push({
+          id: n.id,
+          type: 'pod' as const,
+          namespace: n.namespace || undefined,
+          name: n.name,
+          ip: n.ip || undefined,
+          labels: n.labels || undefined,
+          node_name: n.node_name || undefined,
+          ports: n.ports || undefined,
+        })
+      } else if (nodeType === 'service') {
+        nodes.push({
+          id: n.id,
+          type: 'service' as const,
+          namespace: n.namespace || undefined,
+          name: n.name,
+          ip: n.ip || undefined,
+          ports: n.ports || undefined,
+          service_type: n.service_type || undefined,
+          node_ports: n.node_ports || undefined,
+          external_ips: n.external_ips || undefined,
+        })
+      }
+    }
+
+    // Add edges between included nodes. BGP peers are cluster-level, so they
+    // appear only on the unfiltered map.
+    for (const e of cniTopology.edges) {
+      if (e.type === 'bgp') {
+        if (hasNamespaceFilter || hasNodeFilter) continue
+        const edgeId = e.id || `cni-${e.source}-to-${e.target}-bgp`
+        edges.push({
+          id: edgeId,
+          source: e.source,
+          target: e.target,
+          label: 'BGP',
+        })
+        if (e.target.startsWith('bgp:')) {
+          const ip = e.target.replace('bgp:', '')
+          if (!nodes.some(n => n.id === e.target)) {
+            nodes.push({
+              id: e.target,
+              type: 'service' as const,
+              name: `BGP ${ip}`,
+              ip,
+            })
           }
-        } else if (e.type === 'overlay') {
-          const edgeId = e.id || `cni-${e.source}-to-${e.target}-overlay`
-          edges.push({
-            id: edgeId,
-            source: e.source,
-            target: e.target,
-            label: 'Overlay',
-          })
-        } else {
-          // Pod-to-service edges (no type field) — use the edge's id directly
-          edges.push({
-            id: e.id || `${e.source}-to-${e.target}`,
-            source: e.source,
-            target: e.target,
-          })
         }
+        continue
+      }
+      if (!includedIds.has(e.source) || !includedIds.has(e.target)) continue
+      if (e.type === 'overlay') {
+        const edgeId = e.id || `cni-${e.source}-to-${e.target}-overlay`
+        edges.push({
+          id: edgeId,
+          source: e.source,
+          target: e.target,
+          label: 'Overlay',
+        })
+      } else {
+        edges.push({
+          id: e.id || `${e.source}-to-${e.target}`,
+          source: e.source,
+          target: e.target,
+        })
       }
     }
 
     return { nodes, edges }
-  }, [cniTopology])
+  }, [cniTopology, namespaceFilter, nodeFilter])
 
-  // ── Derive services from topology nodes ───────────────────────
-  const services = useMemo(() => {
-    if (!cniTopology) return []
-    return cniTopology.nodes.filter(n => n.type === 'service' && !n.id.startsWith('bgp:')).map(s => ({
+  // ── Derive services from the filtered topology nodes ──────────
+  const services = useMemo(() => adaptedTopology.nodes
+    .filter(n => n.type === 'service' && !n.id.startsWith('bgp:'))
+    .map(s => ({
       id: s.id,
       namespace: s.namespace || 'unknown',
       name: s.name,
       clusterIp: s.ip || '-',
       ports: s.ports || null,
-    }))
-  }, [cniTopology])
+    })), [adaptedTopology])
 
   // Compute matched pod count per service from edges
   const servicePodCounts = useMemo(() => {
     const counts: Record<string, number> = {}
-    if (cniTopology) {
-      for (const e of cniTopology.edges) {
-        if (!e.type && e.target.startsWith('svc:')) {
-          counts[e.target] = (counts[e.target] || 0) + 1
-        }
+    for (const e of adaptedTopology.edges) {
+      if (!e.label && e.target.startsWith('svc:')) {
+        counts[e.target] = (counts[e.target] || 0) + 1
       }
     }
     return counts
-  }, [cniTopology])
+  }, [adaptedTopology])
 
   // ── Helper: collect all port search strings from pod containers ─
   const getPodPortStrings = (p: Pod): string[] => {
@@ -159,8 +252,8 @@ export function CniTopologyPanel() {
   const filterLower = inventoryFilter.toLowerCase()
 
   const filteredPods = useMemo(() => {
-    if (!filterLower) return pods
-    return pods.filter(p =>
+    if (!filterLower) return scopedPods
+    return scopedPods.filter(p =>
       (p.name || '').toLowerCase().includes(filterLower) ||
       (p.namespace || '').toLowerCase().includes(filterLower) ||
       (p.node_name || '').toLowerCase().includes(filterLower) ||
@@ -168,7 +261,7 @@ export function CniTopologyPanel() {
       (p.phase || '').toLowerCase().includes(filterLower) ||
       getPodPortStrings(p).some(s => s.includes(filterLower))
     )
-  }, [pods, filterLower])
+  }, [scopedPods, filterLower])
 
   const filteredServices = useMemo(() => {
     if (!filterLower) return services
@@ -188,7 +281,7 @@ export function CniTopologyPanel() {
       let podCount = 0
       let svcCount = 0
 
-      for (const p of pods) {
+      for (const p of scopedPods) {
         let podFound = false
         for (const c of p.containers || []) {
           for (const port of c.ports || []) {
@@ -218,12 +311,12 @@ export function CniTopologyPanel() {
       counts[chip.port] = { pods: podCount, services: svcCount }
     }
     return counts
-  }, [pods, services])
+  }, [scopedPods, services])
 
   // ── Namespace grouping ────────────────────────────────────────
   const nsCounts = useMemo(() => {
     const counts: Record<string, { pods: number; services: number }> = {}
-    for (const p of pods) {
+    for (const p of scopedPods) {
       if (!counts[p.namespace]) counts[p.namespace] = { pods: 0, services: 0 }
       counts[p.namespace].pods++
     }
@@ -232,11 +325,11 @@ export function CniTopologyPanel() {
       counts[s.namespace].services++
     }
     return counts
-  }, [pods, services])
+  }, [scopedPods, services])
 
-  const bgpPeerCount = cniTopology?.edges.filter(e => e.type === 'bgp').length || 0
-  const overlayCount = cniTopology?.edges.filter(e => e.type === 'overlay').length || 0
-  const nodeCount = cniTopology?.nodes.length || 0
+  const bgpPeerCount = adaptedTopology.edges.filter(e => e.label === 'BGP').length
+  const overlayCount = adaptedTopology.edges.filter(e => e.label === 'Overlay').length
+  const nodeCount = adaptedTopology.nodes.filter(n => n.type === 'node').length
 
   return (
     <div className="section cni-topology-section">
@@ -246,6 +339,53 @@ export function CniTopologyPanel() {
         <div className="subsection-header">
           <h3>Network Map</h3>
           <DataSourceBadge status={topologyStatus} label="Topology data" />
+        </div>
+
+        {/* ── Namespace / node filters ─────────────────────────── */}
+        <div className="topology-filters">
+          <label className="topology-filter">
+            <span>Namespace</span>
+            <select
+              value={namespaceFilter}
+              onChange={e => setNamespaceFilter(e.target.value)}
+              aria-label="Filter topology by namespace"
+            >
+              <option value="">All namespaces</option>
+              {namespaceOptions.map(ns => (
+                <option key={ns} value={ns}>{ns}</option>
+              ))}
+            </select>
+          </label>
+          <label className="topology-filter">
+            <span>Node</span>
+            <select
+              value={nodeFilter}
+              onChange={e => setNodeFilter(e.target.value)}
+              aria-label="Filter topology by node"
+            >
+              <option value="">All nodes</option>
+              {nodeOptions.map(node => (
+                <option key={node} value={node}>{node}</option>
+              ))}
+            </select>
+          </label>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="topology-filter-clear"
+              onClick={() => {
+                setNamespaceFilter('')
+                setNodeFilter('')
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+          <span className="topology-filter-summary">
+            {hasActiveFilters
+              ? `${nodeCount} node${nodeCount !== 1 ? 's' : ''} · ${scopedPods.length} pod${scopedPods.length !== 1 ? 's' : ''} · ${services.length} service${services.length !== 1 ? 's' : ''}`
+              : `Showing all namespaces and nodes`}
+          </span>
         </div>
 
         {/* ── Compact Stats Bar (dashboard-compact-bar pattern) ── */}
@@ -264,7 +404,7 @@ export function CniTopologyPanel() {
               <Icon name="box" size={16} />
             </span>
             <div className="dashboard-mini-stat-content">
-              <span className="dashboard-mini-stat-value" style={{ color: 'var(--success)' }}>{pods.length}</span>
+              <span className="dashboard-mini-stat-value" style={{ color: 'var(--success)' }}>{scopedPods.length}</span>
               <span className="dashboard-mini-stat-label">Pods</span>
             </div>
           </div>
@@ -291,8 +431,10 @@ export function CniTopologyPanel() {
         {!cniTopology || (adaptedTopology.nodes.length === 0) ? (
           <EmptyState
             icon={<Icon name="network" size={48} />}
-            message="No topology data available"
-            submessage="Ensure Calico is configured and the backend can access the K8s API."
+            message={hasActiveFilters ? 'No topology data matches the current filters' : 'No topology data available'}
+            submessage={hasActiveFilters
+              ? 'Clear a filter or choose another namespace or node.'
+              : 'Ensure Calico is configured and the backend can access the K8s API.'}
           />
         ) : (
           <Topology
@@ -308,7 +450,7 @@ export function CniTopologyPanel() {
           <h3>Cluster Inventory</h3>
           <span className="dashboard-last-updated">
             <Icon name="layers" size={14} />
-            {Object.keys(nsCounts).length} namespace{Object.keys(nsCounts).length !== 1 ? 's' : ''} · {pods.length} pod{pods.length !== 1 ? 's' : ''} · {services.length} service{services.length !== 1 ? 's' : ''}
+            {`${Object.keys(nsCounts).length} namespace${Object.keys(nsCounts).length !== 1 ? 's' : ''} · ${scopedPods.length} pod${scopedPods.length !== 1 ? 's' : ''} · ${services.length} service${services.length !== 1 ? 's' : ''}`}
           </span>
         </div>
 
@@ -431,7 +573,7 @@ export function CniTopologyPanel() {
               <Icon name="box" size={16} style={{ color: 'var(--success)' }} />
               <span>Pods</span>
               <span className="dashboard-card-sub" style={{ padding: 0, marginTop: 0 }}>
-                {filteredPods.length}{inventoryFilter ? ` / ${pods.length}` : ''}
+                {filteredPods.length}{inventoryFilter ? ` / ${scopedPods.length}` : ''}
               </span>
             </div>
             <span className="dashboard-card-expand-icon" style={{ transform: showPods ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s ease' }}>
@@ -605,6 +747,71 @@ export function CniTopologyPanel() {
         .namespace-chips > span:hover {
           filter: brightness(1.2);
           transform: translateY(-1px);
+        }
+        .topology-filters {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+          padding: 10px 14px;
+          margin-bottom: 14px;
+          background-color: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: var(--radius-lg);
+          transition: border-color 0.2s ease;
+        }
+        .topology-filters:hover {
+          border-color: var(--border-hover);
+        }
+        .topology-filter {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 10px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.6px;
+          color: var(--text-tertiary);
+        }
+        .topology-filter select {
+          background-color: var(--bg);
+          color: var(--text);
+          border: 1px solid var(--border);
+          border-radius: var(--radius);
+          padding: 6px 10px;
+          font-size: 12px;
+          min-width: 130px;
+          cursor: pointer;
+        }
+        .topology-filter select:hover {
+          border-color: var(--border-hover);
+        }
+        .topology-filter-clear {
+          background: none;
+          border: 1px solid var(--border);
+          border-radius: var(--radius);
+          color: var(--text-secondary);
+          padding: 6px 10px;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .topology-filter-clear:hover {
+          color: var(--text);
+          border-color: var(--primary);
+          background-color: var(--primary-light);
+        }
+        .topology-filter-summary {
+          margin-left: auto;
+          font-size: 11px;
+          color: var(--text-tertiary);
+          white-space: nowrap;
+        }
+        @media (max-width: 640px) {
+          .topology-filter-summary {
+            margin-left: 0;
+            white-space: normal;
+          }
         }
       `}</style>
     </div>

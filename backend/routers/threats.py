@@ -2,18 +2,20 @@ import hashlib
 import hmac
 import json
 import asyncio
-import re
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect, Depends, HTTPException, status
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect, Depends, HTTPException, Header, Query, status
 from slowapi import Limiter
 
 from dependencies import get_settings_dep, real_client_ip
 from config import Settings
 from models.threat import FalcoEvent
-from services.threat_service import ThreatService
+from services import auth_service
+from services.audit_service import get_audit_log
+from services.threat_service import ThreatService, parse_event_time as _parse_event_time
+from services.threat_timeline_service import build_threat_timeline
 from services.logging_service import get_logger
 
 logger = get_logger(__name__)
@@ -37,53 +39,6 @@ _REPLAY_DEDUPE_TTL_SECONDS = 60
 #    Unparseable timestamps fail OPEN (event is accepted) — the HMAC gate
 #    remains the primary control.
 _MAX_EVENT_AGE_SECONDS = 15 * 60
-
-
-def _parse_event_time(value: object) -> Optional[datetime]:
-    """Parse a Falco event timestamp into an aware UTC datetime, or None.
-
-    Accepts RFC3339/ISO-8601 strings (incl. nanosecond precision, which
-    datetime.fromisoformat rejects) and unix epoch seconds/milliseconds.
-    """
-    if not isinstance(value, (str, int, float)):
-        return None
-    if isinstance(value, (int, float)):
-        try:
-            seconds = value / 1000 if value > 1e11 else float(value)
-            return datetime.fromtimestamp(seconds, tz=timezone.utc)
-        except (ValueError, OverflowError, OSError):
-            return None
-    text = value.strip()
-    if not text:
-        return None
-    try:
-        # Normalise: trim fractional seconds to 6 digits (fromisoformat's
-        # limit) and coerce Z / ±HHMM offsets into the ±HH:MM form.
-        m = re.match(
-            r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d{1,12}))?(Z|z|[+-]\d{2}:?\d{2})?$",
-            text,
-        )
-        if m:
-            frac = ((m.group(2) or "")[:6]).ljust(6, "0")
-            tz_part = m.group(3) or ""
-            if tz_part in ("Z", "z", ""):
-                tz_part = "+00:00"
-            elif ":" not in tz_part:
-                tz_part = f"{tz_part[:3]}:{tz_part[3:]}"
-            dt = datetime.fromisoformat(f"{m.group(1)}.{frac}{tz_part}")
-        else:
-            dt = datetime.fromisoformat(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-    except ValueError:
-        # Epoch as string
-        try:
-            num = float(text)
-            seconds = num / 1000 if num > 1e11 else num
-            return datetime.fromtimestamp(seconds, tz=timezone.utc)
-        except ValueError:
-            return None
 
 
 def _is_stale_event(event_time: Optional[datetime], now: datetime) -> bool:
@@ -326,6 +281,41 @@ async def get_threat_history(
         logger.warning(f"Threat history unavailable (Redis): {exc}")
         events = []
     return {"status": "success", "events": events}
+
+
+@router.get("/timeline")
+@history_limiter.limit("30/minute")
+async def get_threat_timeline(
+    request: Request,
+    window_minutes: int = Query(60, ge=5, le=1440),
+    settings: Settings = Depends(get_settings_dep),
+    x_super_user_token: str = Header("", alias="X-Super-User-Token"),
+) -> dict:
+    """Threat counts bucketed over time, with audit-log changes overlaid.
+
+    Cluster-change correlation markers come from the audit log and are only
+    included for admin sessions (viewers still get the threat timeline, with
+    ``audit_restricted`` set). Redis downtime degrades to an empty threat
+    series instead of failing the request.
+    """
+    service = ThreatService(settings)
+    degraded = False
+    try:
+        events = await service.get_recent_events(limit=200)
+    except Exception as exc:
+        logger.warning(f"Threat timeline unavailable (Redis): {exc}")
+        events = []
+        degraded = True
+
+    session = auth_service.verify_session_token(x_super_user_token) if x_super_user_token else None
+    is_admin = bool(session and session.get("access") == "admin")
+    audit_entries = await get_audit_log(200) if is_admin else []
+    timeline = build_threat_timeline(events, audit_entries, window_minutes=window_minutes)
+    timeline["audit_restricted"] = not is_admin
+    response: dict = {"status": "success", "data": timeline}
+    if degraded:
+        response["degraded"] = True
+    return response
 
 
 @router.websocket("/ws/threats")

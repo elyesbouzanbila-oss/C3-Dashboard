@@ -3,14 +3,14 @@ import './App.css'
 import { DashboardProvider, useDashboard } from './context/DashboardContext'
 import { Icon } from './components/Icon'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { DashboardPanel } from './components/DashboardPanel'
 import { NetworkSection } from './components/NetworkSection'
 import { SecuritySection } from './components/SecuritySection'
 import { ToolsSection } from './components/ToolsSection'
+import { AlertsBanner } from './components/AlertsBanner'
 import { ChatPanel } from './components/ChatPanel'
 import { applyTheme, getStoredTheme, saveTheme, type Theme } from './theme'
 import { LoginPage } from './LoginPage'
-import { clearSession, saveSession, useSession, type Session } from './auth'
+import { clearSession, saveSession, useSession, getSessionSecondsRemaining, type Session } from './auth'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
@@ -22,7 +22,6 @@ interface SectionDef {
 }
 
 const SECTIONS: SectionDef[] = [
-  { id: 'overview', label: 'Overview', icon: <Icon name="layout-dashboard" /> },
   { id: 'network', label: 'Network', icon: <Icon name="network" /> },
   { id: 'security', label: 'Security', icon: <Icon name="shield" /> },
   { id: 'tools', label: 'Tools', icon: <Icon name="settings" /> },
@@ -37,6 +36,11 @@ function AppContent({ session }: { session: Session }) {
     cniNodesStatus, ipPoolsStatus, ipamStatus, policiesStatus, policyMatrixStatus,
     felixStatus, topologyStatus, rbacBindingsStatus, privilegedPodsStatus,
     threats,
+    alerts = [],
+    alertsCounts = { total: 0, critical: 0, warning: 0 },
+    dismissedAlertIds = [],
+    dismissAlert,
+    dismissAllAlerts,
   } = useDashboard()
 
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -44,6 +48,25 @@ function AppContent({ session }: { session: Session }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [theme, setTheme] = useState<Theme>(() => getStoredTheme())
+
+  // Session token countdown (15-minute TTL). At zero the session is cleared
+  // and the login page takes over automatically.
+  const secondsLeft = useMemo(
+    () => getSessionSecondsRemaining(session, currentTime.getTime()),
+    [session, currentTime],
+  )
+  const countdownLabel = secondsLeft === null
+    ? null
+    : `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`
+
+  useEffect(() => {
+    if (secondsLeft === 0) clearSession()
+  }, [secondsLeft])
+
+  const visibleAlerts = useMemo(
+    () => alerts.filter(a => !dismissedAlertIds.includes(a.id)),
+    [alerts, dismissedAlertIds],
+  )
 
   // Tools (Diagnostics + Configure) are for admin accounts only.
   const isAdmin = session.role === 'admin'
@@ -94,9 +117,11 @@ function AppContent({ session }: { session: Session }) {
     return () => clearInterval(interval)
   }, [])
 
-  // Re-check the stored session: an expired token or a removed role signs out.
+  // Confirm the session with the backend: an expired token signs out, and the
+  // role and username always come from the live account record, never from
+  // client-writable storage.
   useEffect(() => {
-    if (!session.token) return
+    if (!session.token) { clearSession(); return }
     let cancelled = false
     fetch(`${API_BASE_URL}/api/auth/me`, { headers: { 'X-Super-User-Token': session.token } })
       .then(async res => {
@@ -105,11 +130,15 @@ function AppContent({ session }: { session: Session }) {
         if (!res.ok) return
         const data = await res.json().catch(() => null)
         const role = data?.data?.role
-        if (!cancelled && (role === 'admin' || role === 'viewer') && role !== session.role) {
-          saveSession({ ...session, role })
+        const username = data?.data?.username
+        if (!cancelled && (role === 'admin' || role === 'viewer')) {
+          const nextUsername = typeof username === 'string' && username ? username : session.username
+          if (role !== session.role || nextUsername !== session.username) {
+            saveSession({ ...session, role, username: nextUsername })
+          }
         }
       })
-      .catch(() => { /* backend offline: keep the session */ })
+      .catch(() => { /* backend offline: keep the session; role stays read-only */ })
     return () => { cancelled = true }
   }, [session])
 
@@ -122,17 +151,16 @@ function AppContent({ session }: { session: Session }) {
 
   // Determine active section from active tab (viewers never land on Tools)
   const activeSection = useMemo(() => {
-    if (activeTab === 'dashboard') return 'overview'
-    if (['cni-health', 'ipam', 'topology', 'policies'].includes(activeTab)) return 'network'
+    if (['cni-health', 'ipam', 'topology', 'policies', 'endpoints'].includes(activeTab)) return 'network'
     if (['threats', 'security'].includes(activeTab)) return 'security'
-    if (['diagnostics', 'config'].includes(activeTab)) return isAdmin ? 'tools' : 'overview'
-    return 'overview'
+    if (['diagnostics', 'config'].includes(activeTab)) return isAdmin ? 'tools' : 'network'
+    return 'network'
   }, [activeTab, isAdmin])
 
-  // If a viewer's active tab is a Tools tab, send them back to Overview.
+  // If a viewer's active tab is a Tools tab, send them back to Network.
   useEffect(() => {
     if (!isAdmin && ['diagnostics', 'config'].includes(activeTab)) {
-      setActiveTab('dashboard')
+      setActiveTab('cni-health')
     }
   }, [isAdmin, activeTab, setActiveTab])
 
@@ -140,13 +168,12 @@ function AppContent({ session }: { session: Session }) {
     if (sectionId === 'tools' && !isAdmin) return
     // Map section to default tab
     const defaults: Record<string, string> = {
-      'overview': 'dashboard',
       'network': 'cni-health',
       'security': 'threats',
       'tools': 'diagnostics',
     }
     setMobileMenuOpen(false)
-    setActiveTab(defaults[sectionId] || 'dashboard')
+    setActiveTab(defaults[sectionId] || 'cni-health')
   }, [isAdmin, setActiveTab])
 
   const handleSidebarKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -186,7 +213,7 @@ function AppContent({ session }: { session: Session }) {
         aria-label="Main navigation"
       >
         <div className="sidebar-header">
-          <img src="/logo.png" alt="" className="sidebar-logo" aria-hidden="true" />
+          <img src="/logo.svg" alt="" className="sidebar-logo" aria-hidden="true" />
           {!sidebarCollapsed && (
             <div className="sidebar-brand">
               <h1>CNI Command Center</h1>
@@ -237,7 +264,7 @@ function AppContent({ session }: { session: Session }) {
               aria-label="Expand sidebar"
               title="Expand sidebar"
             >
-              <Icon name="chevron-right" size={16} />
+              <img src="/logo.svg" alt="" className="sidebar-expand-logo" aria-hidden="true" />
             </button>
           ) : (
             <>
@@ -312,9 +339,27 @@ function AppContent({ session }: { session: Session }) {
             >
               <Icon name="refresh-cw" size={14} />
             </button>
+            {countdownLabel !== null && (
+              <span
+                className={`topbar-session-timer ${secondsLeft !== null && secondsLeft <= 60 ? 'warning' : ''}`}
+                title={`Session expires in ${countdownLabel}`}
+                aria-label={`Session expires in ${countdownLabel}`}
+              >
+                <Icon name="clock" size={12} />
+                <span>{countdownLabel}</span>
+              </span>
+            )}
             <span className="topbar-clock">{currentTime.toLocaleTimeString()}</span>
           </div>
         </header>
+
+        {/* Threshold alerts banner */}
+        <AlertsBanner
+          alerts={visibleAlerts}
+          counts={alertsCounts}
+          onDismiss={dismissAlert}
+          onDismissAll={dismissAllAlerts}
+        />
 
         {/* Error banner */}
         {error && (
@@ -339,7 +384,6 @@ function AppContent({ session }: { session: Session }) {
           )}
 
           <ErrorBoundary>
-            {activeSection === 'overview' && <DashboardPanel onNavigate={setActiveTab} />}
             {activeSection === 'network' && <NetworkSection />}
             {activeSection === 'security' && <SecuritySection />}
             {activeSection === 'tools' && isAdmin && <ToolsSection />}

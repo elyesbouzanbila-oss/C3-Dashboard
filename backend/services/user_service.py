@@ -163,6 +163,55 @@ def delete_user(username: str) -> bool:
     return True
 
 
+def update_user_role(username: str, role: str) -> Optional[Dict[str, Any]]:
+    """Change an account's role. Returns the public record, or None if missing.
+
+    Raises ValueError for the built-in account or an invalid role.
+    """
+    if username == BUILTIN_USER:
+        raise ValueError(f"'{BUILTIN_USER}' is a built-in account")
+    if role not in ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(ROLES)}")
+    with _LOCK:
+        users = _load()
+        record = users.get(username)
+        if record is None:
+            return None
+        record["role"] = role
+        users[username] = record
+        _save(users)
+    return _public(username, record)
+
+
+def change_password(username: str, new_password: str) -> Optional[Dict[str, Any]]:
+    """Replace an account's password with a fresh salted hash.
+
+    Rotating the stored salt/hash also rotates the token-signing material
+    derived from it, so every existing session token for the account stops
+    verifying immediately. Returns the public record, or None if missing.
+    """
+    if username == BUILTIN_USER:
+        raise ValueError(f"'{BUILTIN_USER}' is a built-in account")
+    if len(new_password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must have at least {MIN_PASSWORD_LENGTH} characters")
+    salt = secrets.token_bytes(16)
+    digest = _hash_password(new_password, salt, PBKDF2_ITERATIONS)
+    with _LOCK:
+        users = _load()
+        record = users.get(username)
+        if record is None:
+            return None
+        record.update({
+            "salt": salt.hex(),
+            "hash": digest.hex(),
+            "iterations": PBKDF2_ITERATIONS,
+            "password_changed": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        })
+        users[username] = record
+        _save(users)
+    return _public(username, record)
+
+
 def _burn_password_check(password: str) -> None:
     """Spend the same PBKDF2 work as a real account check (timing equalizer)."""
     _hash_password(password, _DUMMY_SALT, PBKDF2_ITERATIONS)

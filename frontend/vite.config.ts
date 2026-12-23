@@ -13,6 +13,15 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
         ws: true,
+        // Mirror nginx: overwrite client-supplied X-Real-IP with the socket
+        // peer address so a dev client cannot rotate the header to reset the
+        // login and diagnostics rate-limit buckets.
+        configure: proxy => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            const peer = req.socket.remoteAddress
+            if (peer) proxyReq.setHeader('X-Real-IP', peer)
+          })
+        },
       },
     },
   },

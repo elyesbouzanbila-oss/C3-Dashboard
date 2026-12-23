@@ -227,6 +227,184 @@ async def get_ipam_utilization(api_client) -> List[Dict[str, Any]]:
     return result
 
 
+def _pod_ip_address(pod: Any) -> Optional[str]:
+    """Extract a pod IP from a PodNetwork model or a plain dict."""
+    if isinstance(pod, dict):
+        ip = pod.get("pod_ip") or pod.get("ip")
+    else:
+        ip = getattr(pod, "pod_ip", None)
+    return str(ip).strip() if ip else None
+
+
+def _resolve_pool_for_cidr(block_cidr: str, pool_networks: List[tuple]) -> str:
+    """Resolve an IPAMBlock CIDR to its parent IPPool by CIDR containment."""
+    if not block_cidr:
+        return "unknown"
+    try:
+        block_net = ipaddress.ip_network(block_cidr, strict=False)
+    except ValueError:
+        return "unknown"
+    for pname, pnet in pool_networks:
+        try:
+            if block_net.subnet_of(pnet):
+                return pname
+        except TypeError:
+            # IPv4 vs IPv6 mismatch
+            continue
+    return "unknown"
+
+
+async def get_stale_ipamblocks(api_client, pods=None) -> List[Dict[str, Any]]:
+    """Find IPAMBlocks with no allocations and no pod endpoints in their CIDR.
+
+    Fails closed: if pods cannot be fetched the block list cannot be proven
+    stale, so the K8s error propagates instead of returning candidates that
+    might still be in use.
+    """
+    custom_api = k8s_client.CustomObjectsApi(api_client)
+
+    if pods is None:
+        from services.network_service import get_pods
+
+        pods, pools_raw, blocks_raw = await asyncio.gather(
+            get_pods(api_client),
+            custom_api.list_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural="ippools"
+            ),
+            custom_api.list_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural="ipamblocks"
+            ),
+        )
+    else:
+        pools_raw, blocks_raw = await asyncio.gather(
+            custom_api.list_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural="ippools"
+            ),
+            custom_api.list_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural="ipamblocks"
+            ),
+        )
+
+    pool_networks: List[tuple] = []
+    for item in (pools_raw.get("items") or []):
+        name = (item.get("metadata") or {}).get("name")
+        cidr = (item.get("spec") or {}).get("cidr", "")
+        if not name or not cidr:
+            continue
+        try:
+            pool_networks.append((name, ipaddress.ip_network(cidr, strict=False)))
+        except ValueError:
+            continue
+
+    pod_ip_objects = []
+    for pod in pods or []:
+        raw_ip = _pod_ip_address(pod)
+        if not raw_ip:
+            continue
+        try:
+            pod_ip_objects.append(ipaddress.ip_address(raw_ip))
+        except ValueError:
+            continue
+
+    stale: List[Dict[str, Any]] = []
+    for block in (blocks_raw.get("items") or []):
+        metadata = block.get("metadata") or {}
+        name = metadata.get("name")
+        if not name:
+            continue
+        spec = block.get("spec") or {}
+        allocations = spec.get("allocations")
+        if not isinstance(allocations, list):
+            allocations = []
+        allocated_count = sum(1 for a in allocations if a is not None)
+        if allocated_count > 0:
+            continue
+
+        cidr = spec.get("cidr") or ""
+        block_net = None
+        if cidr:
+            try:
+                block_net = ipaddress.ip_network(cidr, strict=False)
+            except ValueError:
+                block_net = None
+
+        # Defense in depth: a block with no allocation entries is only stale
+        # when no running pod endpoint has an IP inside its CIDR.
+        if block_net is not None and any(ip in block_net for ip in pod_ip_objects):
+            continue
+
+        stale.append({
+            "name": name,
+            "cidr": cidr,
+            "pool": _resolve_pool_for_cidr(cidr, pool_networks),
+            "allocations": 0,
+            "total_slots": len(allocations),
+            "node": spec.get("node"),
+            "affinity": spec.get("affinity"),
+            "created_at": metadata.get("creationTimestamp"),
+            "reason": "No allocations and no pod endpoints in CIDR",
+        })
+
+    stale.sort(key=lambda b: (str(b["pool"]), str(b["name"])))
+    return stale
+
+
+async def release_stale_ipamblocks(
+    api_client,
+    names: Optional[List[str]] = None,
+    release_all: bool = False,
+    pods=None,
+) -> Dict[str, Any]:
+    """Delete stale IPAMBlocks by name (or all stale blocks when ``release_all``).
+
+    Only blocks that are currently stale are ever deleted: requested names
+    that are not stale are returned in ``skipped`` rather than touched.
+    """
+    requested = list(dict.fromkeys(
+        name.strip() for name in (names or []) if isinstance(name, str) and name.strip()
+    ))
+    if not release_all and not requested:
+        raise ValueError("Provide block names to release or set all=true")
+
+    stale_blocks = await get_stale_ipamblocks(api_client, pods=pods)
+    stale_by_name = {block["name"]: block for block in stale_blocks}
+
+    if release_all:
+        target_names = [block["name"] for block in stale_blocks]
+        skipped: List[str] = []
+    else:
+        target_names = [name for name in requested if name in stale_by_name]
+        skipped = [name for name in requested if name not in stale_by_name]
+
+    custom_api = k8s_client.CustomObjectsApi(api_client)
+    released: List[str] = []
+    errors: List[Dict[str, str]] = []
+    for name in target_names:
+        try:
+            await custom_api.delete_cluster_custom_object(
+                group=CALICO_GROUP,
+                version=CALICO_VERSION,
+                plural="ipamblocks",
+                name=name,
+            )
+            released.append(name)
+        except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                # Already gone — the desired end state is reached.
+                released.append(name)
+            else:
+                errors.append({"name": name, "error": type(exc).__name__})
+
+    return {
+        "released": released,
+        "released_count": len(released),
+        "skipped": skipped,
+        "skipped_count": len(skipped),
+        "errors": errors,
+        "stale_count": len(stale_blocks),
+    }
+
+
 async def _iter_policy_items(api_client) -> List[Dict[str, Any]]:
     """Yield raw Calico NetworkPolicy / GlobalNetworkPolicy CRD items with
     ``_ns`` and ``_type`` annotations attached (used by both the summary and
@@ -308,6 +486,8 @@ async def get_cni_policies_detailed(api_client) -> List[Dict[str, Any]]:
             "policy_type": spec.get("types", []),
             "selector": spec.get("selector"),
             "order": spec.get("order"),
+            "tier": spec.get("tier"),
+            "namespace_selector": spec.get("namespaceSelector"),
             "rules_count": _count_policy_rules(spec),
             "rule_actions": _extract_rule_actions(spec),
             "ingress": spec.get("ingress", []),

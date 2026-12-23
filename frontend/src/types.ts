@@ -307,6 +307,59 @@ export interface ApiResponse<T> {
   data: T
 }
 
+// ─── Policy Verdict ───────────────────────────────────────────────
+
+export interface VerdictDecidingRule {
+  policy_name: string
+  policy_namespace?: string | null
+  policy_type: 'NetworkPolicy' | 'GlobalNetworkPolicy'
+  policy_order?: number | null
+  direction: 'Ingress' | 'Egress'
+  index: number
+  action: string
+  protocol?: string | null
+  ports: string[]
+  peer_selector?: string | null
+  peer_namespace_selector?: string | null
+  peer_nets: string[]
+}
+
+export interface VerdictSelectingPolicy {
+  name: string
+  namespace?: string | null
+  type: string
+}
+
+export interface VerdictDirectionResult {
+  direction: 'Ingress' | 'Egress'
+  allowed: boolean
+  outcome: 'allowed_by_rule' | 'allowed_by_default' | 'denied_by_rule' | 'denied_by_default'
+  summary: string
+  deciding_rule?: VerdictDecidingRule | null
+  selecting_policies: VerdictSelectingPolicy[]
+}
+
+export interface VerdictPodInfo {
+  name: string
+  namespace: string
+  labels: Record<string, string>
+  pod_ip?: string | null
+}
+
+export interface PolicyVerdictResult {
+  source: VerdictPodInfo
+  target: VerdictPodInfo
+  protocol: string
+  port?: number | null
+  allowed: boolean
+  verdict: 'Allowed' | 'Denied'
+  directions: {
+    egress: VerdictDirectionResult
+    ingress: VerdictDirectionResult
+  }
+  warnings: string[]
+}
+
 // ─── Cluster Management Types ─────────────────────────────────────
 
 export interface K8sNamespace {
@@ -381,4 +434,278 @@ export interface BGPPeerFormData {
   peer_as_number: number
   node_as_number?: number | null
   node?: string | null
+}
+
+// ─── Policy What-if Simulator ─────────────────────────────────────
+
+export interface PolicyDraftPayload {
+  name: string
+  type: 'NetworkPolicy' | 'GlobalNetworkPolicy'
+  namespace?: string | null
+  selector: string
+  order?: number | null
+  tier?: string | null
+  namespace_selector?: string | null
+  policy_type: Array<'Ingress' | 'Egress'>
+  ingress: Array<Record<string, unknown>>
+  egress: Array<Record<string, unknown>>
+}
+
+export interface PolicySimulationResult {
+  policy: {
+    name: string
+    namespace?: string | null
+    type: 'NetworkPolicy' | 'GlobalNetworkPolicy'
+    selector: string
+    policy_type: string[]
+    order?: number | null
+    tier?: string | null
+    namespace_selector?: string | null
+  }
+  replaces_existing: boolean
+  selected_pods: Array<{ namespace: string; pod_name: string }>
+  selected_count: number
+  newly_covered: Array<{ namespace: string; pod_name: string }>
+  newly_covered_count: number
+  newly_exposed: Array<{ namespace: string; pod_name: string }>
+  newly_exposed_count: number
+  changes: Array<{
+    namespace: string
+    pod_name: string
+    change: 'became_covered' | 'became_exposed'
+    before_policies: string[]
+    after_policies: string[]
+  }>
+  exposed_before: number
+  exposed_after: number
+  covered_before: number
+  covered_after: number
+  namespace_summary: Array<{
+    namespace: string
+    total: number
+    exposed_before: number
+    exposed_after: number
+  }>
+  warnings: string[]
+}
+
+// ─── Policy Drift ─────────────────────────────────────────────────
+
+export interface BaselineMeta {
+  saved_at?: string | null
+  saved_by?: string | null
+  policy_count: number
+}
+
+export interface DriftPolicySummary {
+  name: string
+  namespace?: string | null
+  type: string
+  selector?: string | null
+  policy_type?: string[] | null
+  order?: number | null
+  rule_count: number
+}
+
+export interface DriftRuleChange {
+  index: number
+  rule?: Record<string, unknown>
+  before?: Record<string, unknown>
+  after?: Record<string, unknown>
+}
+
+export interface DriftChange {
+  field: string
+  before?: unknown
+  after?: unknown
+  direction?: string
+  added?: DriftRuleChange[]
+  removed?: DriftRuleChange[]
+  modified?: DriftRuleChange[]
+}
+
+export interface ChangedPolicy {
+  name: string
+  namespace?: string | null
+  type: string
+  selector?: string | null
+  changes: DriftChange[]
+}
+
+export interface PolicyDriftData {
+  has_baseline: boolean
+  baseline: BaselineMeta | null
+  drift: {
+    summary: {
+      added: number
+      removed: number
+      changed: number
+      unchanged: number
+      has_changes: boolean
+    }
+    added: DriftPolicySummary[]
+    removed: DriftPolicySummary[]
+    changed: ChangedPolicy[]
+  } | null
+}
+
+// ─── Exposure Findings ────────────────────────────────────────────
+
+export type FindingCategory =
+  | 'exposed-pod'
+  | 'no-default-deny'
+  | 'bgp-down'
+  | 'ipam-high'
+  | 'privileged-pod'
+
+export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low'
+
+export interface FindingItem {
+  id: string
+  category: FindingCategory
+  severity: FindingSeverity
+  title: string
+  detail: string
+  namespace?: string | null
+  target: string
+  suggestion: string
+}
+
+export interface FindingsReport {
+  generated_at: string
+  ipam_threshold_pct: number
+  summary: { critical: number; high: number; medium: number; low: number; total: number }
+  by_category: Record<string, number>
+  findings: FindingItem[]
+  warnings: string[]
+}
+
+// ─── SecOps Types ────────────────────────────────────────────────
+
+export interface AlertItem {
+  id: string
+  rule: 'ipam_utilization' | 'bgp_peer_down' | 'threat_burst' | string
+  severity: 'critical' | 'warning'
+  title: string
+  message: string
+  value?: number | string
+  threshold?: number | string
+  resource?: string
+  details?: Record<string, unknown>
+}
+
+export interface AlertCounts {
+  total: number
+  critical: number
+  warning: number
+}
+
+export interface AlertWebhookSummary {
+  configured: boolean
+  sent: number
+  failed: number
+  skipped: number
+  alerts?: number
+  error?: string
+}
+
+export interface AlertsData {
+  alerts: AlertItem[]
+  counts: AlertCounts
+  thresholds?: Record<string, number>
+  evaluated_at?: number
+  evaluated_at_iso?: string
+  degraded?: string[]
+  webhook?: AlertWebhookSummary
+}
+
+export interface ActiveSession {
+  id: string
+  username: string
+  role: 'admin' | 'viewer'
+  ip: string
+  created_at: number
+  expires_at: number
+  last_seen: number
+  current?: boolean
+}
+
+export interface ThreatTimelineEvent {
+  id: string
+  priority: 'Critical' | 'High' | 'Medium' | 'Warning'
+  original_priority: string
+  rule: string
+  output: string
+  time: string
+  ts: number
+  bucket_index: number
+}
+
+export interface ThreatTimelineBucket {
+  start: number
+  iso: string
+  Critical: number
+  High: number
+  Medium: number
+  Warning: number
+  total: number
+  audit_changes: number
+}
+
+export interface ThreatAuditChange {
+  id: string
+  ts: number
+  iso: string
+  actor: string
+  action: string
+  target: string
+  success: boolean
+  bucket_index: number
+  related_threats: number
+  error?: string
+}
+
+export interface ThreatTimelineTotals {
+  Critical: number
+  High: number
+  Medium: number
+  Warning: number
+  total: number
+  audit_changes: number
+  correlated_changes: number
+}
+
+export interface ThreatTimelineData {
+  window_minutes: number
+  bucket_seconds: number
+  start: number
+  end: number
+  generated_at: number
+  buckets: ThreatTimelineBucket[]
+  events: ThreatTimelineEvent[]
+  audit_changes: ThreatAuditChange[]
+  totals: ThreatTimelineTotals
+  correlation_window_seconds: number
+  audit_restricted?: boolean
+}
+
+export interface StaleIpamBlock {
+  name: string
+  cidr: string
+  pool: string
+  allocations: number
+  total_slots?: number
+  node?: string | null
+  affinity?: unknown
+  created_at?: string | null
+  reason?: string
+}
+
+export interface StaleBlockReleaseResult {
+  released: string[]
+  released_count: number
+  skipped: string[]
+  skipped_count: number
+  errors: Array<{ name: string; error: string }>
+  stale_count: number
 }

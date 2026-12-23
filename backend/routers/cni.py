@@ -4,13 +4,14 @@ import asyncio
 import os
 import re
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from slowapi import Limiter
 
 from config import Settings
-from dependencies import get_k8s_client, get_settings_dep, fallback_response, real_client_ip
+from dependencies import get_k8s_client, get_settings_dep, fallback_response, is_mock_mode, real_client_ip
 from models.mock_data import (
     MOCK_BGP_PEERS,
     MOCK_CALICO_NODES,
@@ -18,8 +19,9 @@ from models.mock_data import (
     MOCK_FELIX_METRICS,
     MOCK_IPAM_BLOCKS,
     MOCK_IP_POOLS,
+    MOCK_STALE_IPAM_BLOCKS,
 )
-from routers.config import require_super_user
+from routers.config import _raise_k8s_error, require_super_user
 from services import calico_service
 from services.felix_metrics_service import get_felix_metrics, get_felix_metrics_time_series
 from services.logging_service import get_logger
@@ -97,6 +99,79 @@ async def list_bgp_peers(
         return fallback_response(
             {"status": "mock", "data": MOCK_BGP_PEERS},
             {"status": "error", "data": [], "error": "Request failed — see server logs for details"},
+        )
+
+
+class StaleBlockReleaseRequest(BaseModel):
+    names: list[str] = Field(default_factory=list, max_length=500)
+    all: bool = False
+
+
+@router.get("/ipam/stale-blocks")
+async def list_stale_ipamblocks(
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """IPAM blocks with no allocations and no pod endpoints in their CIDR."""
+    try:
+        data = await calico_service.get_stale_ipamblocks(api_client)
+        return {"status": "success", "data": data}
+    except Exception as e:
+        logger.warning(f"CNI stale IPAM blocks failed: {e}")
+        return fallback_response(
+            {"status": "mock", "data": MOCK_STALE_IPAM_BLOCKS},
+            {"status": "error", "data": [], "error": "Request failed — see server logs for details"},
+        )
+
+
+@router.post("/ipam/stale-blocks/release")
+async def release_stale_ipamblocks(
+    body: StaleBlockReleaseRequest,
+    api_client=Depends(get_k8s_client),
+    _su: str = Depends(require_super_user),
+) -> Dict[str, Any]:
+    """Release stale IPAM blocks (admin only, audited by require_super_user).
+
+    Only blocks that are still stale are deleted; any requested name that has
+    allocations or pod endpoints is skipped and reported back.
+    """
+    if not body.all and not body.names:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide block names to release or set all=true",
+        )
+    try:
+        data = await calico_service.release_stale_ipamblocks(
+            api_client, names=body.names, release_all=body.all
+        )
+        return {"status": "success", "data": data}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as e:
+        logger.warning(f"CNI stale IPAM release failed: {e}")
+        return fallback_response(
+            {
+                "status": "mock",
+                "data": {
+                    "released": list(body.names),
+                    "released_count": len(body.names),
+                    "skipped": [],
+                    "skipped_count": 0,
+                    "errors": [],
+                    "stale_count": len(body.names),
+                },
+            },
+            {
+                "status": "error",
+                "data": {
+                    "released": [],
+                    "released_count": 0,
+                    "skipped": list(body.names),
+                    "skipped_count": len(body.names),
+                    "errors": [],
+                    "stale_count": 0,
+                },
+                "error": "Request failed — see server logs for details",
+            },
         )
 
 
@@ -246,6 +321,356 @@ async def policy_matrix(
                 "error": "Request failed — see server logs for details",
             },
         )
+
+
+_VERDICT_PROTOCOLS = frozenset({"TCP", "UDP", "ICMP", "ICMPV6", "ICMP6", "SCTP", "ANY"})
+
+
+@router.get("/policy-verdict")
+async def policy_verdict(
+    source_namespace: str = Query(..., description="Source pod namespace"),
+    source_pod: str = Query(..., description="Source pod name"),
+    target_namespace: str = Query(..., description="Target pod namespace"),
+    target_pod: str = Query(..., description="Target pod name"),
+    protocol: str = Query("TCP", description="TCP, UDP, ICMP, ICMPv6, SCTP, or ANY"),
+    port: Optional[int] = Query(None, ge=1, le=65535, description="Destination port"),
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Static policy verdict between two pods: allowed or denied, and which rule decides.
+
+    Read-only: no test pods are created and no traffic is sent. Evaluates the
+    egress rules of policies selecting the source pod and the ingress rules of
+    policies selecting the target pod, in Calico order.
+    """
+    _validate_k8s_name(source_namespace, "source_namespace")
+    _validate_k8s_name(source_pod, "source_pod")
+    _validate_k8s_name(target_namespace, "target_namespace")
+    _validate_k8s_name(target_pod, "target_pod")
+
+    normalized_protocol = protocol.strip().upper() or "ANY"
+    if normalized_protocol not in _VERDICT_PROTOCOLS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported protocol: {protocol!r} (use TCP, UDP, ICMP, ICMPv6, SCTP, or ANY)",
+        )
+    effective_port = None if normalized_protocol in ("ICMP", "ICMPV6", "ICMP6") else port
+
+    try:
+        from services.network_service import get_namespace_labels, get_pods
+        from services.policy_verdict import evaluate_policy_verdict
+
+        pods, policies, ns_labels = await asyncio.gather(
+            get_pods(api_client),
+            calico_service.get_cni_policies_detailed(api_client),
+            get_namespace_labels(api_client),
+        )
+        pod_dicts = [
+            {
+                "name": p.name,
+                "namespace": p.namespace,
+                "labels": p.labels or {},
+                "pod_ip": p.pod_ip,
+                "node_name": p.node_name,
+                "phase": p.phase,
+            }
+            for p in pods
+        ]
+        source = next(
+            (p for p in pod_dicts if p["namespace"] == source_namespace and p["name"] == source_pod),
+            None,
+        )
+        if source is None:
+            raise HTTPException(status_code=404, detail=f"Source pod {source_namespace}/{source_pod} not found")
+        target = next(
+            (p for p in pod_dicts if p["namespace"] == target_namespace and p["name"] == target_pod),
+            None,
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"Target pod {target_namespace}/{target_pod} not found")
+
+        data = evaluate_policy_verdict(
+            source,
+            target,
+            policies,
+            protocol=normalized_protocol,
+            port=effective_port,
+            namespace_labels=ns_labels,
+        )
+        return {"status": "success", "data": data}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Policy verdict failed: {e}")
+        from models.mock_data import build_mock_policy_verdict
+
+        mock = build_mock_policy_verdict(
+            source_namespace,
+            source_pod,
+            target_namespace,
+            target_pod,
+            protocol=normalized_protocol,
+            port=effective_port,
+        )
+        if mock is not None:
+            return fallback_response(
+                {"status": "mock", "data": mock},
+                {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
+            )
+        return fallback_response(
+            {"status": "mock", "data": None, "error": "Pod not found in demo data"},
+            {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
+        )
+
+
+# ─── Policy what-if simulator, apply, baseline and drift ──────────
+
+class PolicyDraft(BaseModel):
+    """Draft Calico policy used by the simulator and the apply step."""
+
+    name: str = Field(..., min_length=1, max_length=253, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+    type: Literal["NetworkPolicy", "GlobalNetworkPolicy"] = "GlobalNetworkPolicy"
+    namespace: Optional[str] = Field(None, max_length=63, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+    selector: str = Field("", max_length=2048)
+    order: Optional[float] = None
+    tier: Optional[str] = Field(None, max_length=63)
+    namespace_selector: Optional[str] = Field(None, max_length=2048)
+    policy_type: List[Literal["Ingress", "Egress"]] = Field(default_factory=lambda: ["Ingress"], min_length=1)
+    ingress: List[Dict[str, Any]] = Field(default_factory=list)
+    egress: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+def _validated_draft(draft: PolicyDraft) -> Dict[str, Any]:
+    """Check name, scope and selector syntax; return the normalized draft dict."""
+    from services.policy_simulator import normalize_policy, validate_policy_draft
+
+    _validate_k8s_name(draft.name, "name")
+    data = draft.model_dump()
+    if draft.namespace:
+        _validate_k8s_name(draft.namespace, "namespace")
+    errors = validate_policy_draft(data)
+    if errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+    return normalize_policy(data)
+
+
+async def _load_pods_policies(api_client):
+    """Fetch pods, detailed policies and namespace labels; demo data in mock mode."""
+    from services.network_service import get_namespace_labels, get_pods
+
+    pods, policies, ns_labels = await asyncio.gather(
+        get_pods(api_client),
+        calico_service.get_cni_policies_detailed(api_client),
+        get_namespace_labels(api_client),
+    )
+    pod_dicts = [
+        {
+            "name": p.name,
+            "namespace": p.namespace,
+            "labels": p.labels or {},
+            "pod_ip": p.pod_ip,
+            "node_name": p.node_name,
+            "phase": p.phase,
+        }
+        for p in pods
+    ]
+    return pod_dicts, policies, ns_labels
+
+
+@router.post("/policies/simulate")
+async def simulate_policy_endpoint(
+    draft: PolicyDraft,
+    _su=Depends(require_super_user),
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Simulate a draft policy (admin only, read-only): who it selects and how
+    coverage changes if it replaces an existing policy or adds a new one."""
+    from services.policy_simulator import simulate_policy_change
+
+    normalized = _validated_draft(draft)
+    try:
+        pods, policies, ns_labels = await _load_pods_policies(api_client)
+        data = simulate_policy_change(pods, policies, normalized, namespace_labels=ns_labels)
+        return {"status": "success", "data": data}
+    except Exception as e:
+        logger.warning(f"Policy simulation failed: {e}")
+        from models.mock_data import build_mock_policy_simulation
+
+        return fallback_response(
+            {"status": "mock", "data": build_mock_policy_simulation(normalized)},
+            {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
+        )
+
+
+@router.post("/policies/apply")
+async def apply_policy_endpoint(
+    draft: PolicyDraft,
+    _su=Depends(require_super_user),
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Create or replace the draft Calico policy (admin only, audited).
+
+    The require_super_user dependency records the attempt and its outcome in
+    the audit log with the policy name as the target.
+    """
+    from services import config_service
+
+    normalized = _validated_draft(draft)
+    if api_client is None:
+        raise HTTPException(status_code=503, detail="Kubernetes API not available")
+    try:
+        await config_service.apply_calico_policy(api_client, normalized)
+        return {
+            "status": "success",
+            "data": {
+                "name": normalized["name"],
+                "namespace": normalized["namespace"],
+                "type": normalized["type"],
+                "applied": True,
+            },
+        }
+    except Exception as e:
+        _raise_k8s_error(e, f"Apply policy {normalized['name']}")
+
+
+@router.get("/policies/draft")
+async def get_policy_draft_endpoint(
+    name: str = Query(..., description="Policy name"),
+    type: Literal["NetworkPolicy", "GlobalNetworkPolicy"] = Query("GlobalNetworkPolicy"),
+    namespace: Optional[str] = Query(None, description="Policy namespace (NetworkPolicy only)"),
+    _su=Depends(require_super_user),
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Load an existing policy as an editable draft (admin only)."""
+    from services.policy_simulator import normalize_policy
+
+    _validate_k8s_name(name, "name")
+    if namespace:
+        _validate_k8s_name(namespace, "namespace")
+    expected_ns = namespace if type == "NetworkPolicy" else None
+    try:
+        if is_mock_mode() and api_client is None:
+            raise RuntimeError("mock mode")
+        policies = await calico_service.get_cni_policies_detailed(api_client)
+    except Exception as e:
+        if not is_mock_mode():
+            logger.warning(f"Load policy draft failed: {e}")
+            return fallback_response(
+                {"status": "mock", "data": None, "error": "Policy not found in demo data"},
+                {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
+            )
+        from models.mock_data import MOCK_CNI_POLICY_DETAILS
+        policies = MOCK_CNI_POLICY_DETAILS
+    for policy in policies:
+        if (
+            policy.get("name") == name
+            and policy.get("type") == type
+            and (policy.get("namespace") or None) == expected_ns
+        ):
+            return {"status": "success", "data": normalize_policy(policy)}
+    raise HTTPException(status_code=404, detail=f"Policy {name} not found")
+
+
+async def _current_policies_for_baseline(api_client) -> List[Dict[str, Any]]:
+    """Current policies; mock data in mock mode; raises when live data fails."""
+    if is_mock_mode():
+        try:
+            return await calico_service.get_cni_policies_detailed(api_client)
+        except Exception:
+            from models.mock_data import MOCK_CNI_POLICY_DETAILS
+            return MOCK_CNI_POLICY_DETAILS
+    return await calico_service.get_cni_policies_detailed(api_client)
+
+
+@router.post("/policies/baseline")
+async def save_policy_baseline_endpoint(
+    _su=Depends(require_super_user),
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Save the current policies as the drift baseline (admin only, audited)."""
+    from services import policy_baseline
+
+    try:
+        policies = await _current_policies_for_baseline(api_client)
+        meta = policy_baseline.save_baseline(policies, saved_by=_su)
+        return {"status": "success", "data": meta}
+    except Exception as e:
+        if is_mock_mode() and not isinstance(e, policy_baseline.BaselineStoreError):
+            from models.mock_data import MOCK_CNI_POLICY_DETAILS
+            try:
+                meta = policy_baseline.save_baseline(MOCK_CNI_POLICY_DETAILS, saved_by=_su)
+                return {"status": "success", "data": meta}
+            except Exception as store_error:
+                e = store_error
+        logger.warning(f"Save policy baseline failed: {e}")
+        if isinstance(e, policy_baseline.BaselineStoreError):
+            raise HTTPException(status_code=503, detail="Policy baseline could not be saved")
+        _raise_k8s_error(e, "Save policy baseline")
+
+
+@router.delete("/policies/baseline")
+async def delete_policy_baseline_endpoint(
+    _su=Depends(require_super_user),
+) -> Dict[str, Any]:
+    """Delete the saved policy baseline (admin only, audited)."""
+    from services import policy_baseline
+
+    try:
+        deleted = policy_baseline.delete_baseline()
+        return {"status": "success", "data": {"deleted": deleted}}
+    except Exception as e:
+        logger.warning(f"Delete policy baseline failed: {e}")
+        raise HTTPException(status_code=503, detail="Policy baseline could not be deleted")
+
+
+@router.get("/policies/drift")
+async def policy_drift_endpoint(
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Compare the saved policy baseline with the current policies.
+
+    Read-only. Returns ``has_baseline: false`` when no baseline was saved yet.
+    """
+    from services import policy_baseline
+    from services.policy_baseline import BaselineStoreError, compute_policy_drift
+
+    try:
+        baseline = policy_baseline.load_baseline()
+    except BaselineStoreError as e:
+        logger.warning(f"Policy baseline unreadable: {e}")
+        raise HTTPException(status_code=503, detail="Policy baseline is unavailable")
+
+    if baseline is None:
+        return {
+            "status": "success",
+            "data": {"has_baseline": False, "baseline": None, "drift": None},
+        }
+
+    baseline_meta = {
+        "saved_at": baseline.get("saved_at"),
+        "saved_by": baseline.get("saved_by"),
+        "policy_count": baseline.get("policy_count", len(baseline.get("policies") or [])),
+    }
+    try:
+        current = await _current_policies_for_baseline(api_client)
+        drift = compute_policy_drift(baseline.get("policies") or [], current)
+        return {
+            "status": "success",
+            "data": {"has_baseline": True, "baseline": baseline_meta, "drift": drift},
+        }
+    except Exception as e:
+        logger.warning(f"Policy drift failed: {e}")
+        if is_mock_mode():
+            from models.mock_data import MOCK_CNI_POLICY_DETAILS
+            drift = compute_policy_drift(baseline.get("policies") or [], MOCK_CNI_POLICY_DETAILS)
+            return {
+                "status": "mock",
+                "data": {"has_baseline": True, "baseline": baseline_meta, "drift": drift},
+            }
+        return {
+            "status": "error",
+            "data": None,
+            "error": "Request failed — see server logs for details",
+        }
 
 
 @router.get("/topology")

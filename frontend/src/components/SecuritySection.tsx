@@ -2,12 +2,16 @@ import { useState } from 'react'
 import { Icon } from './Icon'
 import { ThreatPanel } from './ThreatPanel'
 import { SecurityPanel } from './SecurityPanel'
+import { AccountPanel } from './AccountPanel'
+import { FindingsPanel } from './FindingsPanel'
 
-type SecuritySubview = 'threats' | 'audit'
+type SecuritySubview = 'threats' | 'findings' | 'audit' | 'account'
 
 const SECURITY_VIEWS: { id: SecuritySubview; label: string; icon: React.ReactNode }[] = [
   { id: 'threats', label: 'Threats', icon: <Icon name="alert-triangle" size={14} /> },
+  { id: 'findings', label: 'Findings', icon: <Icon name="zap" size={14} /> },
   { id: 'audit', label: 'Audit', icon: <Icon name="shield" size={14} /> },
+  { id: 'account', label: 'Account', icon: <Icon name="user" size={14} /> },
 ]
 
 export function SecuritySection() {
@@ -32,7 +36,9 @@ export function SecuritySection() {
       {/* Content */}
       <div className="network-content">
         {activeView === 'threats' && <ThreatPanel />}
+        {activeView === 'findings' && <FindingsPanel />}
         {activeView === 'audit' && <SecurityPanel />}
+        {activeView === 'account' && <AccountPanel />}
       </div>
     </div>
   )

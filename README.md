@@ -72,9 +72,12 @@ The UI is organized into four sidebar sections: **Overview** (Dashboard), **Netw
 | **Dashboard** | One-glance overview: Calico agent health, BGP peers, IPAM utilization, policy counts, Felix performance. |
 | **CNI Health** | Per-node Felix and BIRD/BGP agent cards with color-coded health, so the node that claims to be Ready but isn't stands out. |
 | **IPAM** | IP pool utilization bars, block allocation statistics, pool definition tables. |
-| **Policies** | Searchable, filterable table of Calico `NetworkPolicy` and `GlobalNetworkPolicy` with Allow/Deny badges. A sub-view shows **Policy Coverage** (per-pod exposed/covered detection with namespace summaries). |
+| **Policies** | Searchable, filterable table of Calico `NetworkPolicy` and `GlobalNetworkPolicy` with Allow/Deny badges. Sub-views: **Policy Coverage** (per-pod exposed/covered detection with namespace summaries), **Policy Impact**, **Policy Verdict**, **Policy Drift** and **Simulate** (admin only). |
 | **Endpoints** | Per-pod Calico workload endpoint state: selecting policies, exposed/covered status, interface status, ingress/egress rule digests. |
 | **Policy Impact** | Pick a policy and see the exact pods it selects plus a rule-by-rule breakdown (action, protocol, ports, peer selector, matched pods). |
+| **Policy Verdict** | Pick pod A, pod B, a protocol and a port: static check from the Calico policy rules whether traffic is allowed or denied, with the rule that decides it. Sends no traffic and creates no test pods. |
+| **Policy What-if Simulator** | Admin only. Draft a policy or load an existing one, then simulate it before applying: shows which pods it selects and which pods become covered or exposed, reusing the selector and coverage engine. Apply is enabled only after a matching simulation and is written to the audit log. |
+| **Policy Drift** | Save the current policies as a baseline, then see what changed since: added, removed or edited policies with field diffs and rule diffs. Admin can save or delete the baseline; both writes go to the audit log. |
 | **Topology** | Interactive Cytoscape.js node-to-node BGP mesh and pod overlay graph. |
 | **Diagnostics** | On-demand pod-to-pod and pod-to-service connectivity tests using ephemeral test pods. |
 
@@ -83,6 +86,7 @@ The UI is organized into four sidebar sections: **Overview** (Dashboard), **Netw
 | Feature | What it does |
 |:--|:--|
 | **Threats** | Real-time, network-scoped threat stream over WebSocket, fed by HMAC-signed **Falco** webhooks, with recent history kept in Redis. |
+| **Findings** | One prioritized list of problems to fix first: exposed pods, namespaces without default-deny, BGP peers down, IPAM pools over the threshold, and privileged pods. Sorted by severity with a suggested fix for each item. |
 | **Security** | RBAC binding audit and privileged / root-container pod detection. |
 
 ### Tools
@@ -209,16 +213,24 @@ tab is hidden.
 
 Create and remove accounts at setup time with `--user NAME=PASSWORD[:admin|viewer]`
 and `--remove-user NAME` (both repeatable), or later in the dashboard under
-**Tools → Configure → Users & Access**. Only an admin account can open that
-panel. The built-in `super-user` cannot be removed, and an admin cannot remove
-the account they are signed in with.
+**Tools → Users**. Only an admin account can see that tab. It lists every
+account and its privileges, creates accounts with a role, and removes accounts.
+The built-in `super-user` cannot be removed, and an admin cannot remove the
+account they are signed in with. Admins can change another account's role
+(viewer/admin) from the same panel.
+
+Sessions expire automatically after 15 minutes and the dashboard signs out when
+the countdown reaches zero. Every signed-in user can review their own active
+sessions and change their own password under **Security → Account**; an admin
+can list and revoke every active session. Changing a password signs out the
+account's other sessions and issues a fresh 15-minute session.
 
 <details>
 <summary><b>Manual alternatives (what setup.sh automates)</b></summary>
 
 <br/>
 
-**Demo without a cluster** — set `K8S_MODE=mock` and `API_KEY` in `.env`, then `docker compose up --build`.
+**Demo without a cluster** — set `K8S_MODE=mock`, `API_KEY`, `REDIS_PASSWORD` and `SUPER_USER_PASSWORD` in `.env`, then `docker compose up --build`.
 
 **Real cluster, manually** — create the secrets first, then apply:
 
@@ -311,8 +323,16 @@ Set `K8S_MODE` to one of:
 | `REDIS_URL` | No | `redis://redis:6379/0` | Threat stream and history |
 | `REDIS_PASSWORD` | No | | Must match the Redis deployment |
 | `PROMETHEUS_URL` | No | `http://prometheus-k8s.monitoring.svc:9090` | Enables time-series charts |
+| `IPAM_FINDINGS_THRESHOLD` | No | `80` | IPAM pool utilization percent at which the Findings page flags a pool (≥90 is high, otherwise medium) |
+| `POLICY_BASELINE_FILE` | No | `backend/data/policy_baseline.json` | Where the Policy Drift baseline snapshot is stored |
 | `FALCO_WEBHOOK_SECRET` | No | | HMAC secret for the Falco webhook (see Security) |
-| `SUPER_USER_PASSWORD` | No | | Protects Cluster Config writes (see warning below) |
+| `SUPER_USER_PASSWORD` | No | | Protects super-user login and Cluster Config writes (see warning below) |
+| `ALERT_WEBHOOK_URL` | No | | Optional webhook that receives firing threshold alerts (IPAM > 80%, BGP peer down, threat burst) |
+| `ALERT_WEBHOOK_COOLDOWN_SECONDS` | No | `300` | Per-alert cooldown before the same alert is sent to the webhook again |
+| `ALERT_WEBHOOK_TIMEOUT_SECONDS` | No | `5` | Webhook request timeout |
+| `ALERT_IPAM_THRESHOLD_PCT` | No | `80` | IP pool utilization percentage that triggers an alert |
+| `ALERT_THREAT_BURST_COUNT` | No | `5` | Number of threat events within the window that triggers a burst alert |
+| `ALERT_THREAT_BURST_WINDOW_SECONDS` | No | `300` | Window for counting threat events |
 | `AI_ENABLED` | No | `true` | Toggle the AI assistant |
 | `AI_API_KEY` | No | | Key for the LLM provider |
 | `AI_BASE_URL` | No | `https://api.groq.com/openai/v1` | Any OpenAI-compatible endpoint |
@@ -333,7 +353,7 @@ No API key is needed in the browser: the frontend talks to the backend through t
 > [!WARNING]
 > **Before exposing this anywhere beyond your laptop:**
 > - Set a strong `API_KEY`.
-> - Set `SUPER_USER_PASSWORD`. When it is empty, Cluster Config writes are allowed **without a password** (they are still audited).
+> - Set `SUPER_USER_PASSWORD`. When it is empty, super-user login and all admin operations (writes, secret values, audit) are **refused** (fail closed).
 > - Put the backend behind an authenticating reverse proxy (nginx + OIDC/mTLS, Istio authz policy, or `oauth2-proxy`). Locally, nginx only provides same-origin isolation.
 > - Set `FALCO_WEBHOOK_SECRET` so the Falco webhook (`/api/threats/falco`) is authenticated with HMAC-SHA256 (header `X-Falco-Signature`).
 > - Remember that super-user sessions can read secret **values** and write to the cluster.
@@ -363,6 +383,7 @@ Defined in [`k8s/base/clusterrole.yaml`](k8s/base/clusterrole.yaml).
 | core | `persistentvolumes`, `persistentvolumeclaims` | get, list, watch | PVC/PV overview |
 | `networking.k8s.io` | `networkpolicies` | get, list | K8s NetworkPolicy discovery |
 | `projectcalico.org` | `ippools`, `ipamblocks`, `ipamconfigs`, `bgppeers`, `bgpconfigurations`, `felixconfigurations`, `networkpolicies`, `globalnetworkpolicies`, `hostendpoints`, `clusterinformations` | get, list, watch | Calico diagnostics: IPAM, BGP, policies, Felix |
+| `projectcalico.org` | `networkpolicies`, `globalnetworkpolicies` | create, update, patch | Apply a policy from the What-if Simulator (admin only) |
 | core | `pods` | create, delete | Ephemeral connectivity test pods |
 | core | `pods/log` | get | Read diagnostic pod output |
 
@@ -420,9 +441,17 @@ Every Cluster Config write is logged with actor, action, target and result. Read
 | `/api/cni/bgp-peers` | GET | BGP peers and session state | none |
 | `/api/cni/ippools` | GET | IP pool definitions | none |
 | `/api/cni/ipam/utilization` | GET | Allocated vs. free IPs per pool | none |
+| `/api/cni/ipam/stale-blocks` | GET | IPAM blocks with no allocations and no pod endpoints in their CIDR | none |
+| `/api/cni/ipam/stale-blocks/release` | POST | Release stale IPAM blocks (admin token required, audited; only currently-stale blocks are deleted) | none |
 | `/api/cni/policies` | GET | Calico NetworkPolicy and GlobalNetworkPolicy | none |
 | `/api/cni/policies/coverage` | GET | Per-pod coverage (exposed vs. covered, unsupported-selector warnings) | none |
 | `/api/cni/policy-matrix` | GET | Workload endpoints and policy impact (selecting policies, rule breakdown) | none |
+| `/api/cni/policy-verdict` | GET | Static policy verdict between two pods (allowed/denied, deciding rule, limitations) | none |
+| `/api/cni/policies/simulate` | POST | Simulate a draft policy: selected pods and covered/exposed changes (admin only, `X-Super-User-Token`) | none |
+| `/api/cni/policies/apply` | POST | Create or replace a Calico policy (admin only, audited) | none |
+| `/api/cni/policies/draft` | GET | Load an existing policy as an editable draft (admin only) | none |
+| `/api/cni/policies/baseline` | POST / DELETE | Save or delete the policy drift baseline (admin only, audited) | none |
+| `/api/cni/policies/drift` | GET | Drift between the saved baseline and current policies (added, removed, changed rules) | none |
 | `/api/cni/topology` | GET | BGP mesh and overlay topology | none |
 | `/api/cni/metrics/felix` | GET | Felix performance counters | none |
 | `/api/cni/diagnostics/connectivity` | POST | Connectivity test (requires `X-API-Key`) | 10/min |
@@ -438,9 +467,12 @@ Every Cluster Config write is logged with actor, action, target and result. Read
 |:--|:--|:--|:--|
 | `/api/threats/falco` | POST | Falco webhook: ingest events (HMAC-signed) | 600/min |
 | `/api/threats/history` | GET | Recent events (Redis) | 30/min |
+| `/api/threats/timeline` | GET | Threat counts over time overlaid with audit-log cluster changes (audit overlay is admin-only; viewers get `audit_restricted`) | 30/min |
 | `/api/threats/ws/threats` | WebSocket | Real-time threat stream | none |
+| `/api/alerts` | GET | Evaluate threshold alerts (IPAM > threshold, BGP peer down, threat burst) for the dashboard banner and optional webhook | none |
 | `/api/security/rbac` | GET | RBAC bindings audit | none |
 | `/api/security/privileged-pods` | GET | Privileged / root containers | none |
+| `/api/findings` | GET | Prioritized exposure findings: exposed pods, missing default-deny, BGP down, IPAM threshold, privileged pods | none |
 
 </details>
 
@@ -468,6 +500,10 @@ Every Cluster Config write is logged with actor, action, target and result. Read
 | `/api/auth/users` | GET | List accounts and roles (admin token required) | none |
 | `/api/auth/users` | POST | Create an account with a password and role (admin token required) | none |
 | `/api/auth/users/{username}` | DELETE | Remove an account (admin token required; built-in `super-user` and your own account cannot be removed) | none |
+| `/api/auth/users/{username}/role` | PATCH | Change an account's role (admin token required, audited; built-in/self protected) | none |
+| `/api/auth/sessions` | GET | List active sessions (admins see all; viewers see their own) | none |
+| `/api/auth/sessions/{id}` | DELETE | Revoke one session immediately (admins: any; viewers: own only; audited) | none |
+| `/api/auth/change-password` | POST | Change own password, revoke other sessions and receive a fresh token | 5/min |
 
 </details>
 

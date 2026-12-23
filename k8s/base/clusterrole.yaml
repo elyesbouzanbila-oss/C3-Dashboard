@@ -92,3 +92,8 @@ rules:
   - apiGroups: ["projectcalico.org"]
     resources: [ippools, bgppeers]
     verbs: [create, patch, delete]
+
+  # Calico policies — apply (create / replace) from the policy simulator
+  - apiGroups: ["projectcalico.org"]
+    resources: [networkpolicies, globalnetworkpolicies]
+    verbs: [create, update, patch]

@@ -39,12 +39,16 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         body: JSON.stringify({ username: username.trim().toLowerCase(), password }),
       })
       const data = await res.json().catch(() => ({}))
-      if (res.ok && data.authenticated) {
+      if (res.ok && data.authenticated && typeof data.token === 'string' && data.token) {
         onLogin({
-          token: typeof data.token === 'string' ? data.token : '',
+          token: data.token,
           username: typeof data.username === 'string' && data.username ? data.username : username.trim().toLowerCase(),
           role: (data.role === 'admin' ? 'admin' : 'viewer') as UserRole,
+          ...(typeof data.expires_at === 'number' ? { expiresAt: data.expires_at } : {}),
         })
+      } else if (res.ok && data.authenticated) {
+        // Never start a session without a signed token from the backend.
+        setError('Login did not return a session token. Try again.')
       } else if (res.status === 429) {
         setError('Too many attempts. Wait a minute and try again.')
       } else {
@@ -177,7 +181,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
       <div className="login-panel">
         <div className="login-card">
           <div className="login-brand">
-            <img src="/logo.png" alt="" className="login-brand-logo" />
+            <img src="/logo.svg" alt="" className="login-brand-logo" />
             <div>
               <h1>CNI Command Center</h1>
               <span>Calico Diagnostics</span>

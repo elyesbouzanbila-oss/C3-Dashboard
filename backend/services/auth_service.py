@@ -10,8 +10,11 @@ import base64
 import hashlib
 import hmac
 import json
+import secrets
 import time
 from typing import Any, Dict, Optional
+
+from services import session_service
 
 # Session lifetime: bounds the window a leaked token is usable.
 TOKEN_TTL_SECONDS = 15 * 60
@@ -39,16 +42,64 @@ def passwords_match(candidate: str, expected: str) -> bool:
 
 
 def create_token(password: str, username: str = "super-user", role: str = "admin") -> str:
-    """Mint a signed token valid for TOKEN_TTL_SECONDS for an account."""
+    """Mint a signed token valid for TOKEN_TTL_SECONDS for an account.
+
+    Every token carries a unique ``jti`` claim so individual sessions can be
+    listed and revoked without affecting other sessions of the same account.
+    """
     now = int(time.time())
     payload = base64.urlsafe_b64encode(
         json.dumps(
-            {"sub": username, "role": role, "iat": now, "exp": now + TOKEN_TTL_SECONDS}
+            {
+                "sub": username,
+                "role": role,
+                "iat": now,
+                "exp": now + TOKEN_TTL_SECONDS,
+                "jti": secrets.token_urlsafe(16),
+            }
         ).encode("utf-8")
     ).decode("ascii")
     signature = hmac.new(_signing_key(password), payload.encode("ascii"), hashlib.sha256).digest()
     sig_b64 = base64.urlsafe_b64encode(signature).decode("ascii")
     return f"{payload}.{sig_b64}"
+
+
+def get_token_claims(token: str) -> Optional[Dict[str, Any]]:
+    """Decode a token's payload WITHOUT verifying its signature.
+
+    Only for reading non-security metadata (jti/exp) after a token has already
+    been verified, or right after minting it. Never use this for auth checks.
+    """
+    if not token or "." not in token:
+        return None
+    try:
+        payload_b64 = token.split(".", 1)[0]
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64.encode("ascii")))
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def issue_session_token(
+    password: str,
+    username: str = "super-user",
+    role: str = "admin",
+    ip: str = "",
+) -> str:
+    """Mint a token and register it as an active session for listing/revocation."""
+    token = create_token(password, username=username, role=role)
+    claims = get_token_claims(token) or {}
+    jti = claims.get("jti")
+    if isinstance(jti, str) and jti:
+        session_service.register_session(
+            jti=jti,
+            username=username,
+            role=role,
+            ip=ip,
+            issued_at=int(claims.get("iat", int(time.time()))),
+            expires_at=int(claims.get("exp", int(time.time()) + TOKEN_TTL_SECONDS)),
+        )
+    return token
 
 
 def decode_token(token: str, secret: str) -> Optional[Dict[str, Any]]:
@@ -83,16 +134,14 @@ def verify_session_token(token: str) -> Optional[Dict[str, str]]:
 
     The account named in the token must still exist: removing a user ends its
     sessions at once. The role comes from the live account record, not from
-    the token, so it cannot go stale.
+    the token, so it cannot go stale. Revoked token ids are rejected.
     """
     if not token:
         return None
-    try:
-        payload_b64 = token.split(".", 1)[0]
-        payload = json.loads(base64.urlsafe_b64decode(payload_b64.encode("ascii")))
-    except (ValueError, TypeError, json.JSONDecodeError):
+    payload = get_token_claims(token)
+    if not payload:
         return None
-    username = payload.get("sub") if isinstance(payload, dict) else None
+    username = payload.get("sub")
     if not isinstance(username, str) or not username:
         return None
 
@@ -103,15 +152,23 @@ def verify_session_token(token: str) -> Optional[Dict[str, str]]:
         password = get_settings().SUPER_USER_PASSWORD
         if not password:
             return None
-        if decode_token(token, password) is None:
+        verified = decode_token(token, password)
+        if verified is None:
             return None
-        return {"username": username, "role": "admin", "access": "admin"}
+        role = "admin"
+    else:
+        record = user_service.get_user(username)
+        if not record:
+            return None
+        verified = decode_token(token, user_service.token_material(record))
+        if verified is None:
+            return None
+        role = record.get("role", "viewer")
+        role = role if role in user_service.ROLES else "viewer"
 
-    record = user_service.get_user(username)
-    if not record:
-        return None
-    if decode_token(token, user_service.token_material(record)) is None:
-        return None
-    role = record.get("role", "viewer")
-    role = role if role in user_service.ROLES else "viewer"
+    jti = verified.get("jti")
+    if isinstance(jti, str) and jti:
+        if session_service.is_revoked(jti):
+            return None
+        session_service.touch_session(jti)
     return {"username": username, "role": role, "access": role}

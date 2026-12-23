@@ -94,7 +94,8 @@ class TestAuthEndpoint:
         assert body["token"]
         assert auth_service.verify_token(body["token"], "s3cret-password") is True
 
-    def test_no_password_mode_authenticates_without_token(self, monkeypatch):
+    def test_no_password_in_demo_mode_is_503(self, monkeypatch):
+        """Demo mode must not unlock admin without a configured password."""
         monkeypatch.setenv("K8S_MODE", "mock")
         with patch("config.get_settings", return_value=Settings(API_KEY="test-key")):
             resp = client.post(
@@ -102,10 +103,20 @@ class TestAuthEndpoint:
                 json={"password": "anything"},
                 headers={"X-Real-IP": "198.51.100.23"},
             )
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["authenticated"] is True
-        assert body.get("token") is None
+        assert resp.status_code == 503, resp.text[:200]
+
+    def test_builtin_login_in_demo_mode_without_password_is_503(self, monkeypatch):
+        """A configured password is required to sign in as super-user; mock
+        mode does not turn any password into an admin session."""
+        monkeypatch.setenv("K8S_MODE", "mock")
+        with patch("config.get_settings", return_value=Settings(API_KEY="test-key")):
+            resp = client.post(
+                "/api/auth/login",
+                json={"username": "super-user", "password": "anything"},
+                headers={"X-Real-IP": "198.51.100.31"},
+            )
+        assert resp.status_code == 503, resp.text[:200]
+        assert "token" not in resp.json()
 
     def test_no_password_outside_demo_mode_is_503(self, monkeypatch):
         """No password + no demo mode: /auth must not claim an unlocked session
@@ -134,6 +145,14 @@ class TestAuthEndpoint:
 
 
 class TestRequireSuperUser:
+    def test_write_in_demo_mode_without_password_is_503(self, monkeypatch):
+        """Mock mode does not bypass the admin gate on writes."""
+        monkeypatch.setenv("K8S_MODE", "mock")
+        with patch("config.get_settings", return_value=Settings(API_KEY="test-key")), \
+             patch("services.audit_service._redis", return_value=_fake_redis()):
+            resp = client.post("/api/config/namespaces", json={"name": "test-ns"})
+        assert resp.status_code == 503, resp.text[:200]
+
     def test_write_without_token_401(self):
         with patch("config.get_settings", return_value=_settings_with_password()), \
              patch("services.audit_service._redis", return_value=_fake_redis()):

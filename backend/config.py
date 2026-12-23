@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     # Set this in production to require authentication for all write operations.
     SUPER_USER_PASSWORD: str = ""
 
+    # Threshold alerts: optional webhook delivery and rule thresholds.
+    # When ALERT_WEBHOOK_URL is unset alerts are only surfaced in the UI banner.
+    ALERT_WEBHOOK_URL: Optional[str] = None
+    ALERT_WEBHOOK_TIMEOUT_SECONDS: float = 5.0
+    ALERT_WEBHOOK_COOLDOWN_SECONDS: int = 300
+    ALERT_IPAM_THRESHOLD_PCT: float = 80.0
+    ALERT_THREAT_BURST_COUNT: int = 5
+    ALERT_THREAT_BURST_WINDOW_SECONDS: int = 300
+
     # Separate secret for the Falco webhook (not exposed to browsers)
     FALCO_WEBHOOK_SECRET: Optional[str] = None
 

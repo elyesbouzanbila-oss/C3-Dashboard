@@ -7,6 +7,10 @@ import { PolicyInspectorPanel } from './PolicyInspectorPanel'
 import { PolicyCoveragePanel } from './PolicyCoveragePanel'
 import { WorkloadEndpointsPanel, type EndpointFilter } from './WorkloadEndpointsPanel'
 import { PolicyImpactPanel } from './PolicyImpactPanel'
+import { PolicyVerdictPanel } from './PolicyVerdictPanel'
+import { PolicySimulatorPanel } from './PolicySimulatorPanel'
+import { PolicyDriftPanel } from './PolicyDriftPanel'
+import { useSession } from '../auth'
 
 type NetworkSubview = 'cni-health' | 'ipam' | 'topology' | 'policies' | 'endpoints'
 
@@ -19,8 +23,10 @@ const NETWORK_VIEWS: { id: NetworkSubview; label: string; icon: React.ReactNode 
 ]
 
 export function NetworkSection() {
+  const session = useSession()
+  const isAdmin = session?.role === 'admin'
   const [activeView, setActiveView] = useState<NetworkSubview>('cni-health')
-  const [policyView, setPolicyView] = useState<'definitions' | 'coverage' | 'impact'>('definitions')
+  const [policyView, setPolicyView] = useState<'definitions' | 'coverage' | 'impact' | 'verdict' | 'drift' | 'simulate'>('definitions')
   const [initialPolicyName, setInitialPolicyName] = useState('')
   const [endpointSearch, setEndpointSearch] = useState('')
   const [endpointFilter, setEndpointFilter] = useState<EndpointFilter>('all')
@@ -156,6 +162,35 @@ export function NetworkSection() {
               >
                 <Icon name="eye" size={14} /> Impact
               </button>
+              <button
+                className={`coverage-view-btn ${policyView === 'verdict' ? 'active' : ''}`}
+                onClick={() => {
+                  setImpactOrigin(null)
+                  setPolicyView('verdict')
+                }}
+              >
+                <Icon name="check" size={14} /> Verdict
+              </button>
+              <button
+                className={`coverage-view-btn ${policyView === 'drift' ? 'active' : ''}`}
+                onClick={() => {
+                  setImpactOrigin(null)
+                  setPolicyView('drift')
+                }}
+              >
+                <Icon name="git-branch" size={14} /> Drift
+              </button>
+              {isAdmin && (
+                <button
+                  className={`coverage-view-btn ${policyView === 'simulate' ? 'active' : ''}`}
+                  onClick={() => {
+                    setImpactOrigin(null)
+                    setPolicyView('simulate')
+                  }}
+                >
+                  <Icon name="zap" size={14} /> Simulate
+                </button>
+              )}
             </div>
             {policyView === 'definitions' && <PolicyInspectorPanel />}
             {policyView === 'coverage' && <PolicyCoveragePanel />}
@@ -166,6 +201,9 @@ export function NetworkSection() {
                 onBack={impactOrigin === 'endpoints' ? backToEndpoints : undefined}
               />
             )}
+            {policyView === 'verdict' && <PolicyVerdictPanel />}
+            {policyView === 'drift' && <PolicyDriftPanel />}
+            {policyView === 'simulate' && isAdmin && <PolicySimulatorPanel />}
           </>
         )}
       </div>

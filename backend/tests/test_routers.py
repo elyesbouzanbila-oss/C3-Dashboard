@@ -430,6 +430,126 @@ class TestCniPolicyMatrix:
         assert all("selected_pods" in d for d in body["data"]["policy_impacts"])
 
 
+class TestPolicyVerdict:
+    PATCH_PODS = "services.network_service.get_pods"
+    PATCH_POLICIES = "routers.cni.calico_service.get_cni_policies_detailed"
+    PATCH_NS_LABELS = "services.network_service.get_namespace_labels"
+
+    _PARAMS = {
+        "source_namespace": "production",
+        "source_pod": "api-1",
+        "target_namespace": "production",
+        "target_pod": "db-1",
+        "protocol": "TCP",
+        "port": 5432,
+    }
+
+    @staticmethod
+    def _pods():
+        return [
+            SimpleNamespace(
+                name="api-1", namespace="production", labels={"app": "api-server"},
+                node_name="worker-1", pod_ip="10.244.1.10", phase="Running",
+            ),
+            SimpleNamespace(
+                name="db-1", namespace="production", labels={"app": "database"},
+                node_name="worker-2", pod_ip="10.244.2.10", phase="Running",
+            ),
+        ]
+
+    @staticmethod
+    def _policies():
+        return [{
+            "name": "allow-api-egress", "namespace": "production",
+            "type": "NetworkPolicy", "policy_type": ["Egress"],
+            "selector": "app == 'api-server'", "order": 400.0,
+            "ingress": [],
+            "egress": [{
+                "action": "Allow", "protocol": "TCP",
+                "destination": {"selector": "app == 'database'", "ports": [5432]},
+            }],
+        }, {
+            "name": "default-deny", "namespace": None,
+            "type": "GlobalNetworkPolicy", "policy_type": ["Ingress", "Egress"],
+            "selector": "all()", "order": 1000.0,
+            "ingress": [{"action": "Deny"}],
+            "egress": [{"action": "Deny"}],
+        }]
+
+    @patch(PATCH_NS_LABELS, new_callable=AsyncMock)
+    @patch(PATCH_POLICIES, new_callable=AsyncMock)
+    @patch(PATCH_PODS, new_callable=AsyncMock)
+    def test_success_returns_directions_and_deciding_rule(self, mock_pods, mock_policies, mock_ns):
+        mock_ns.return_value = {}
+        mock_pods.return_value = self._pods()
+        mock_policies.return_value = self._policies()
+        body = assert_ok(client.get("/api/cni/policy-verdict", params=self._PARAMS))
+        data = body["data"]
+        assert data["allowed"] is False
+        assert data["verdict"] == "Denied"
+        egress = data["directions"]["egress"]
+        assert egress["outcome"] == "allowed_by_rule"
+        assert egress["deciding_rule"]["policy_name"] == "allow-api-egress"
+        ingress = data["directions"]["ingress"]
+        assert ingress["outcome"] == "denied_by_rule"
+        assert ingress["deciding_rule"]["policy_name"] == "default-deny"
+        assert data["source"]["name"] == "api-1"
+        assert data["target"]["name"] == "db-1"
+
+    @patch(PATCH_NS_LABELS, new_callable=AsyncMock)
+    @patch(PATCH_POLICIES, new_callable=AsyncMock)
+    @patch(PATCH_PODS, new_callable=AsyncMock)
+    def test_unknown_pod_returns_404(self, mock_pods, mock_policies, mock_ns):
+        mock_ns.return_value = {}
+        mock_pods.return_value = self._pods()
+        mock_policies.return_value = self._policies()
+        params = {**self._PARAMS, "target_pod": "missing"}
+        resp = client.get("/api/cni/policy-verdict", params=params)
+        assert resp.status_code == 404
+        assert "missing" in resp.json()["detail"]
+
+    def test_invalid_protocol_returns_400(self):
+        params = {**self._PARAMS, "protocol": "SMB"}
+        resp = client.get("/api/cni/policy-verdict", params=params)
+        assert resp.status_code == 400
+
+    def test_invalid_pod_name_returns_400(self):
+        params = {**self._PARAMS, "source_pod": "Bad_Pod!"}
+        resp = client.get("/api/cni/policy-verdict", params=params)
+        assert resp.status_code == 400
+
+    @patch(PATCH_NS_LABELS, new_callable=AsyncMock)
+    @patch(PATCH_POLICIES, new_callable=AsyncMock)
+    @patch(PATCH_PODS, new_callable=AsyncMock)
+    def test_error_fallback(self, mock_pods, mock_policies, mock_ns, monkeypatch):
+        monkeypatch.delenv("K8S_MODE", raising=False)
+        mock_ns.return_value = {}
+        mock_pods.side_effect = RuntimeError("no cluster")
+        body = assert_ok(client.get("/api/cni/policy-verdict", params=self._PARAMS), "error")
+        assert body["data"] is None
+        assert "no cluster" not in body.get("error", "")
+
+    @patch(PATCH_NS_LABELS, new_callable=AsyncMock)
+    @patch(PATCH_POLICIES, new_callable=AsyncMock)
+    @patch(PATCH_PODS, new_callable=AsyncMock)
+    def test_mock_mode_uses_demo_pods_and_policies(self, mock_pods, mock_policies, mock_ns, monkeypatch):
+        monkeypatch.setenv("K8S_MODE", "mock")
+        mock_ns.return_value = {}
+        mock_pods.side_effect = RuntimeError("no cluster")
+        params = {
+            "source_namespace": "production",
+            "source_pod": "api-server-prod-1",
+            "target_namespace": "production",
+            "target_pod": "redis-cache",
+            "protocol": "TCP",
+            "port": 6379,
+        }
+        body = assert_ok(client.get("/api/cni/policy-verdict", params=params), "mock")
+        data = body["data"]
+        assert data["allowed"] is False
+        assert data["directions"]["egress"]["deciding_rule"]["policy_name"] == "default-deny"
+
+
 class TestCniConnectivityDiagnostics:
     _TEST_PASSWORD = "test-pw"
 
@@ -862,13 +982,12 @@ class TestSecretDetailAuth:
         assert body["status"] == "success"
         assert body["data"]["data"] == {"password": "c2VjcmV0"}
 
-    @patch("kubernetes_asyncio.client.CoreV1Api")
-    def test_no_password_mode_still_allows(self, mock_core_v1):
-        """SUPER_USER_PASSWORD unset (default) keeps reads open — no regression."""
-        self._mock_secret_read(mock_core_v1)
-        resp = client.get("/api/config/secrets/default/kubernetes-dashboard-token")
-        assert resp.status_code == 200, f"Expected 200, got {resp.status_code}: {resp.text[:200]}"
-        assert resp.json()["status"] == "success"
+    def test_no_password_mode_refuses_secret_values(self):
+        """SUPER_USER_PASSWORD unset: secret VALUES are refused (fail closed)."""
+        fake_redis = AsyncMock()
+        with patch("services.audit_service._redis", return_value=fake_redis):
+            resp = client.get("/api/config/secrets/default/kubernetes-dashboard-token")
+        assert resp.status_code == 503, f"Expected 503, got {resp.status_code}: {resp.text[:200]}"
 
 
 # ─── Security hardening — AI chat rate limit ──────────────────────
@@ -912,16 +1031,15 @@ class TestSuperUserAuth:
         assert resp.status_code == 401, f"Expected 401, got {resp.status_code}: {resp.text[:200]}"
         assert "Invalid password" in resp.json()["detail"]
 
-    def test_no_password_mode_authenticates_without_token(self, monkeypatch):
-        """SUPER_USER_PASSWORD unset (default) keeps demo mode working."""
+    def test_no_password_in_demo_mode_is_503(self, monkeypatch):
+        """Demo mode does not bypass admin auth: no password = no unlock."""
         monkeypatch.setenv("K8S_MODE", "mock")
         resp = client.post(
             "/api/config/auth",
             json={"password": "anything"},
             headers={"X-Real-IP": "198.51.100.13"},
         )
-        assert resp.status_code == 200
-        assert resp.json()["authenticated"] is True
+        assert resp.status_code == 503, resp.text[:200]
 
     def test_no_password_outside_demo_mode_is_503(self, monkeypatch):
         """No password + no demo mode: unlocking would lie about writes."""

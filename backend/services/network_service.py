@@ -20,6 +20,28 @@ async def get_pods(api_client) -> list[PodNetwork]:
         ))
     return items
 
+async def get_namespace_labels(api_client) -> dict[str, dict[str, str]]:
+    """Map namespace name -> labels, including the Calico pseudo label
+    ``projectcalico.org/name``.
+
+    Used to evaluate namespace selectors in GlobalNetworkPolicy rules. Returns
+    an empty map on failure; callers still get the pseudo label fallback in
+    the policy verdict engine.
+    """
+    result: dict[str, dict[str, str]] = {}
+    try:
+        v1 = k8s_client.CoreV1Api(api_client)
+        ns_list = await v1.list_namespace()
+        for ns in (ns_list.items or []):
+            name = ns.metadata.name
+            labels = dict(ns.metadata.labels or {})
+            labels.setdefault("projectcalico.org/name", name)
+            result[name] = labels
+    except Exception:
+        pass
+    return result
+
+
 async def get_topology(api_client) -> TopologyResponse:
     v1 = k8s_client.CoreV1Api(api_client)
     svc_list = await v1.list_service_for_all_namespaces()

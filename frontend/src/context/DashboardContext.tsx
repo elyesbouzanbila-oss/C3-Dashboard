@@ -8,6 +8,7 @@ import type {
   CniPolicy, CniTopologyNode, CniTopologyEdge, FelixMetrics,
   DataSourceStatus, ApiResponse, PodCoverageItem, CoverageResponse,
   RbacBinding, PrivilegedPod, PolicyMatrixData, UnsupportedSelectorInfo,
+  AlertItem, AlertCounts, AlertsData,
 } from '../types'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
@@ -40,6 +41,14 @@ export interface DashboardState {
   rbacBindings: RbacBinding[]
   privilegedPods: PrivilegedPod[]
   threats: ThreatEvent[]
+  alerts: AlertItem[]
+  alertsCounts: AlertCounts
+  alertsStatus: DataSourceStatus
+  alertsDegraded: string[]
+  /** Alert ids dismissed locally until the alert stops firing */
+  dismissedAlertIds: string[]
+  dismissAlert: (id: string) => void
+  dismissAllAlerts: () => void
 
   // Status tracking for data sources
   cniNodesStatus: DataSourceStatus
@@ -63,6 +72,7 @@ export interface DashboardState {
   fetchData: () => Promise<void>
   silentRefresh: () => Promise<void>
   refreshView: () => Promise<void>
+  fetchAlerts: () => Promise<void>
   /** Bumps on every manual refresh so panels with local state can reload */
   refreshSignal: number
   connectWebSocket: () => void
@@ -74,6 +84,13 @@ export interface DashboardState {
 }
 
 const DashboardContext = createContext<DashboardState | null>(null)
+
+/** Keep only dismissals whose alert is still firing. */
+export function pruneDismissedAlerts(dismissed: string[], alerts: AlertItem[]): string[] {
+  const activeIds = new Set(alerts.map(a => a.id))
+  const next = dismissed.filter(id => activeIds.has(id))
+  return next.length === dismissed.length ? dismissed : next
+}
 
 export function useDashboard(): DashboardState {
   const ctx = useContext(DashboardContext)
@@ -181,6 +198,11 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [rbacBindings, setRbacBindings] = useState<RbacBinding[]>([])
   const [privilegedPods, setPrivilegedPods] = useState<PrivilegedPod[]>([])
   const [threats, setThreats] = useState<ThreatEvent[]>([])
+  const [alerts, setAlerts] = useState<AlertItem[]>([])
+  const [alertsCounts, setAlertsCounts] = useState<AlertCounts>({ total: 0, critical: 0, warning: 0 })
+  const [alertsStatus, setAlertsStatus] = useState<DataSourceStatus>('unknown')
+  const [alertsDegraded, setAlertsDegraded] = useState<string[]>([])
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([])
 
   // ── Data source status tracking ─────────────────────────────
   const [cniNodesStatus, setCniNodesStatus] = useState<DataSourceStatus>('unknown')
@@ -197,9 +219,10 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [wsConnected, setWsConnected] = useState(false)
 
   // ── Active tab state ────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState(
-    () => localStorage.getItem('k8s-dashboard-tab') || 'dashboard'
-  )
+  const [activeTab, setActiveTab] = useState(() => {
+    const stored = localStorage.getItem('k8s-dashboard-tab')
+    return stored && stored !== 'dashboard' ? stored : 'cni-health'
+  })
 
   // ── Manual refresh signal (bumped by the topbar refresh button) ──
   const [refreshSignal, setRefreshSignal] = useState(0)
@@ -355,15 +378,62 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // ── Threshold alerts fetcher ───────────────────────────────────
+  const fetchAlerts = useCallback(async () => {
+    const res = await fetchWithRetry(`${API_BASE_URL}/api/alerts`)
+    if (res?.ok) {
+      const d: ApiResponse<AlertsData> & { degraded?: string[] } = await res.json()
+      const data = d.data
+      const list = Array.isArray(data?.alerts) ? data.alerts : []
+      setAlerts(list)
+      // Drop dismissal records for alerts that are no longer firing so a
+      // later recurrence surfaces in the banner again.
+      setDismissedAlertIds(prev => pruneDismissedAlerts(prev, list))
+      setAlertsCounts(
+        data?.counts && typeof data.counts.total === 'number'
+          ? data.counts
+          : {
+              total: list.length,
+              critical: list.filter(a => a.severity === 'critical').length,
+              warning: list.filter(a => a.severity === 'warning').length,
+            },
+      )
+      setAlertsDegraded(
+        Array.isArray(data?.degraded)
+          ? data.degraded
+          : Array.isArray(d.degraded)
+            ? d.degraded
+            : [],
+      )
+      setAlertsStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+    } else {
+      setAlertsStatus('error')
+    }
+  }, [])
+
   // Map tab IDs to their supplementary fetch function
   const tabDataFetchers = useMemo<Record<string, () => Promise<void>>>(() => ({
     'topology': fetchTopology,
-    'dashboard': fetchTopology,   // dashboard shows topology summary
     'cni-health': fetchFelix,
     'policies': fetchPoliciesTab,
     'security': fetchSecurity,
     'threats': fetchThreatHistory,
   }), [fetchTopology, fetchFelix, fetchPoliciesTab, fetchSecurity, fetchThreatHistory])
+
+  // ── Alert dismissal (local, cleared when the alert stops firing) ──
+  const dismissAlert = useCallback((id: string) => {
+    setDismissedAlertIds(prev => (prev.includes(id) ? prev : [...prev, id]))
+  }, [])
+
+  const dismissAllAlerts = useCallback(() => {
+    setDismissedAlertIds(prev => {
+      const next = [...prev]
+      for (const alert of alerts) {
+        if (!next.includes(alert.id)) next.push(alert.id)
+      }
+      return next
+    })
+  }, [alerts])
 
   // ── Manual refresh of the current view (topbar button) ─────
   // Force-fetches core data AND all supplementary data, bypassing the
@@ -379,6 +449,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         fetchPoliciesTab(),
         fetchSecurity(),
         fetchThreatHistory(),
+        fetchAlerts(),
       ])
       setRefreshSignal(n => n + 1)
     } catch (err) {
@@ -392,14 +463,14 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       setPolicyMatrixStatus('error')
       setTopologyStatus('error')
     }
-  }, [fetchCoreData, fetchTopology, fetchFelix, fetchPoliciesTab, fetchSecurity, fetchThreatHistory])
+  }, [fetchCoreData, fetchTopology, fetchFelix, fetchPoliciesTab, fetchSecurity, fetchThreatHistory, fetchAlerts])
 
   // ── Silent refresh (background — no loading overlay) ────────
   const silentRefresh = useCallback(async () => {
     try {
       await fetchCoreData()
-      // Keep Felix metrics fresh for the dashboard (shown in Felix Performance card)
-      await fetchFelix()
+      // Keep Felix metrics and alert rules fresh for background views
+      await Promise.all([fetchFelix(), fetchAlerts()])
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Connection lost'
       setError(`Data fetch failed: ${msg}`)
@@ -410,7 +481,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       setFelixStatus('error')
       setTopologyStatus('error')
     }
-  }, [fetchCoreData, fetchFelix])
+  }, [fetchCoreData, fetchFelix, fetchAlerts])
 
   // ── Explicit fetch with loading overlay ─────────────────────
   const fetchData = useCallback(async () => {
@@ -424,13 +495,14 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         fetchFelix(),
         fetchPoliciesTab(),
         fetchSecurity(),
+        fetchAlerts(),
       ])
     } catch (err) {
       setError(`Error: ${err instanceof Error ? err.message : 'Unknown error'}`)
     } finally {
       setLoading(false)
     }
-  }, [fetchCoreData, fetchTopology, fetchFelix, fetchPoliciesTab, fetchSecurity])
+  }, [fetchCoreData, fetchTopology, fetchFelix, fetchPoliciesTab, fetchSecurity, fetchAlerts])
 
   // ── Per-tab subscription: called when a tab becomes active ──
   const subscribeTab = useCallback((tabId: string) => {
@@ -516,6 +588,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         policyMatrix,
         rbacBindings,
         privilegedPods,
+        alerts,
       },
       threats,
     }
@@ -529,7 +602,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
-  }, [pods, cniNodes, bgpPeers, ipPools, ipamBlocks, cniPolicies, cniTopology, felixMetrics, policyCoverage, policyMatrix, rbacBindings, privilegedPods, threats])
+  }, [pods, cniNodes, bgpPeers, ipPools, ipamBlocks, cniPolicies, cniTopology, felixMetrics, policyCoverage, policyMatrix, rbacBindings, privilegedPods, threats, alerts])
 
   const clearThreats = useCallback(() => { setThreats([]) }, [])
 
@@ -557,11 +630,13 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     pods, cniNodes, bgpPeers, ipPools, ipamBlocks, cniPolicies,
     cniTopology, felixMetrics, policyCoverage, policyCoverageWarnings,
     policyMatrix, rbacBindings, privilegedPods, threats,
+    alerts, alertsCounts, alertsStatus, alertsDegraded,
+    dismissedAlertIds, dismissAlert, dismissAllAlerts,
     cniNodesStatus, ipPoolsStatus, ipamStatus, policiesStatus, policyMatrixStatus,
     felixStatus, topologyStatus, rbacBindingsStatus, privilegedPodsStatus,
     wsConnected,
     activeTab, setActiveTab: handleSetActiveTab,
-    fetchData, silentRefresh, refreshView, refreshSignal,
+    fetchData, silentRefresh, refreshView, fetchAlerts, refreshSignal,
     connectWebSocket, exportData, clearThreats,
     subscribeTab,
   }

@@ -7,6 +7,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
 from kubernetes_asyncio import client as k8s_client
+from kubernetes_asyncio.client.exceptions import ApiException
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,90 @@ async def delete_bgp_peer(api_client, name: str) -> None:
         group=CALICO_GROUP, version=CALICO_VERSION, plural="bgppeers", name=name
     )
     logger.info(f"Deleted BGP peer {name}")
+
+
+async def apply_calico_policy(api_client, policy: Dict[str, Any]) -> Dict[str, Any]:
+    """Create or replace a Calico NetworkPolicy / GlobalNetworkPolicy.
+
+    ``policy`` is a normalized draft: name, type, namespace, selector,
+    policy_type, order, tier, namespace_selector, ingress, egress. An empty
+    selector is written as ``all()`` explicitly. When a policy with the same
+    identity exists, it is replaced using the current resourceVersion.
+    """
+    custom_api = k8s_client.CustomObjectsApi(api_client)
+    is_global = policy.get("type") == "GlobalNetworkPolicy"
+    name = policy["name"]
+    namespace = None if is_global else policy.get("namespace")
+    plural = "globalnetworkpolicies" if is_global else "networkpolicies"
+
+    spec: Dict[str, Any] = {
+        "selector": policy.get("selector") or "all()",
+        "types": list(policy.get("policy_type") or ["Ingress"]),
+        "ingress": list(policy.get("ingress") or []),
+        "egress": list(policy.get("egress") or []),
+    }
+    if policy.get("order") is not None:
+        spec["order"] = policy["order"]
+    if is_global and policy.get("namespace_selector"):
+        spec["namespaceSelector"] = policy["namespace_selector"]
+    if policy.get("tier"):
+        spec["tier"] = policy["tier"]
+
+    meta: Dict[str, Any] = {"name": name}
+    if not is_global:
+        meta["namespace"] = namespace
+    body = {
+        "apiVersion": f"{CALICO_GROUP}/{CALICO_VERSION}",
+        "kind": policy["type"],
+        "metadata": meta,
+        "spec": spec,
+    }
+
+    existing = None
+    try:
+        if is_global:
+            existing = await custom_api.get_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural, name=name
+            )
+        else:
+            existing = await custom_api.get_namespaced_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+                namespace=namespace, name=name,
+            )
+    except ApiException as exc:
+        if exc.status == 404:
+            existing = None
+        else:
+            raise
+
+    if existing is not None:
+        resource_version = (existing.get("metadata") or {}).get("resourceVersion")
+        if resource_version:
+            body["metadata"]["resourceVersion"] = resource_version
+        if is_global:
+            result = await custom_api.replace_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+                name=name, body=body,
+            )
+        else:
+            result = await custom_api.replace_namespaced_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+                namespace=namespace, name=name, body=body,
+            )
+        logger.info(f"Replaced Calico policy {('' if is_global else namespace + '/')}{name}")
+        return result
+
+    if is_global:
+        result = await custom_api.create_cluster_custom_object(
+            group=CALICO_GROUP, version=CALICO_VERSION, plural=plural, body=body
+        )
+    else:
+        result = await custom_api.create_namespaced_custom_object(
+            group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+            namespace=namespace, body=body,
+        )
+    logger.info(f"Created Calico policy {('' if is_global else namespace + '/')}{name}")
+    return result
 
 
 def _resolve_encap_mode(mode: str, target: str) -> str:

@@ -4,8 +4,8 @@ import { Icon } from './Icon'
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 interface SuperUserModalProps {
-  /** Called with the session token if authentication succeeds */
-  onAuthenticated: (token: string) => void
+  /** Called with the session token and expiry (Unix seconds) if authentication succeeds */
+  onAuthenticated: (token: string, expiresAt?: number) => void
   /** Called when the user dismisses the modal */
   onCancel: () => void
 }
@@ -27,11 +27,16 @@ export function SuperUserModal({ onAuthenticated, onCancel }: SuperUserModalProp
         body: JSON.stringify({ password }),
       })
       // Bad credentials come back as HTTP 401 ({detail: "Invalid password"});
-      // success (or no-password mode) is 200 with {authenticated: true}.
+      // success is 200 with {authenticated: true, token: "..."}.
       const data = await res.json().catch(() => ({}))
-      if (res.ok && data.authenticated) {
-        // No-password mode returns authenticated without a token.
-        onAuthenticated(data.token || '')
+      if (res.ok && data.authenticated && typeof data.token === 'string' && data.token) {
+        onAuthenticated(
+          data.token,
+          typeof data.expires_at === 'number' ? data.expires_at : undefined,
+        )
+      } else if (res.ok && data.authenticated) {
+        // Never elevate without a signed token from the backend.
+        setError('Unlock failed — no session token was returned.')
       } else if (res.status === 429) {
         // Rate-limited (5/min per IP) — don't conflate throttling with a wrong password.
         setError('Too many attempts — wait a minute and try again')

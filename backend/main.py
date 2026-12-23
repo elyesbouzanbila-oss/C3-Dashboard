@@ -17,6 +17,8 @@ from routers import security as security_router
 from routers import ai as ai_router
 from routers import config as config_router
 from routers import auth as auth_router
+from routers import findings as findings_router
+from routers import alerts as alerts_router
 from services.logging_service import get_logger
 from services.user_service import UserStoreError
 
@@ -67,9 +69,9 @@ async def lifespan(app: FastAPI):
     # ── Super-user password check ──────────────────────────────
     if not settings_.SUPER_USER_PASSWORD:
         logger.warning(
-            "SUPER_USER_PASSWORD is not set — cluster write operations run "
-            "WITHOUT authentication (no-password mode). Set it in production "
-            "to require the super-user session token for every write."
+            "SUPER_USER_PASSWORD is not set — super-user login and all admin "
+            "operations are disabled (fail closed). Set it in production to "
+            "enable admin access."
         )
     else:
         logger.info("Super-user password is configured")
@@ -139,3 +141,5 @@ app.include_router(security_router.router)
 app.include_router(ai_router.router)
 app.include_router(config_router.router)
 app.include_router(auth_router.router)
+app.include_router(findings_router.router)
+app.include_router(alerts_router.router)

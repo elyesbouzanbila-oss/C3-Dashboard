@@ -16,12 +16,6 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 // form can be typed without opting out of the type checker.
 type FormValue = string | number | boolean | string[] | null | undefined
 
-interface UserRow {
-  username: string
-  role: 'admin' | 'viewer'
-  builtin: boolean
-}
-
 // ═══════════════════════════════════════════════════════════════════
 //  Session auth helpers
 // ═══════════════════════════════════════════════════════════════════
@@ -224,9 +218,15 @@ export function ClusterConfigPanel() {
   const [showAuth, setShowAuth] = useState(false)
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
 
-  const handleAuthenticated = useCallback((token: string) => {
+  const handleAuthenticated = useCallback((token: string, expiresAt?: number) => {
+    if (!token) return
     // Elevating from a viewer session signs in as the built-in super-user account.
-    saveSession({ token, username: 'super-user', role: 'admin' })
+    saveSession({
+      token,
+      username: 'super-user',
+      role: 'admin',
+      ...(typeof expiresAt === 'number' ? { expiresAt } : {}),
+    })
     setShowAuth(false)
     if (pendingAction) {
       const action = pendingAction
@@ -254,7 +254,7 @@ export function ClusterConfigPanel() {
   const [sections, setSections] = useState<Record<string, boolean>>({
     ippools: true, bgppeers: true, namespaces: false,
     services: false, configmaps: false, secrets: false,
-    deployments: false, nodes: false, users: false,
+    deployments: false, nodes: false,
   })
   const toggleSection = useCallback((key: string) => {
     setSections(s => ({ ...s, [key]: !s[key] }))
@@ -269,67 +269,6 @@ export function ClusterConfigPanel() {
   const [k8sNodes, setK8sNodes] = useState<K8sNode[]>([])
   const [settings, setSettings] = useState<ConfigSettings | null>(null)
 
-  // ── Users & roles (account management) ────────────────────────
-  const [users, setUsers] = useState<UserRow[]>([])
-  const [newUsername, setNewUsername] = useState('')
-  const [newUserPassword, setNewUserPassword] = useState('')
-  const [newUserRole, setNewUserRole] = useState<'admin' | 'viewer'>('viewer')
-  const [userError, setUserError] = useState<string | null>(null)
-  const [userBusy, setUserBusy] = useState(false)
-
-  const loadUsers = useCallback(async () => {
-    if (getSession()?.role !== 'admin') { setUsers([]); return }
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/users`, { headers: getAuthHeaders() })
-      handleAuthFailure(res)
-      if (!res.ok) return
-      const d = await res.json()
-      setUsers(Array.isArray(d.data) ? d.data : [])
-    } catch { /* keep the current list */ }
-  }, [])
-
-  useEffect(() => { void loadUsers() }, [loadUsers, refreshSignal, isAdmin])
-
-  const handleCreateUser = useCallback(async () => {
-    setUserError(null)
-    const username = newUsername.trim().toLowerCase()
-    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(username)) {
-      setUserError('Username: 2-32 characters, lowercase letters, digits, - or _, starting with a letter')
-      return
-    }
-    if (newUserPassword.length < 6) {
-      setUserError('Password must have at least 6 characters')
-      return
-    }
-    setUserBusy(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/users`, {
-        method: 'POST', headers: getAuthHeaders(),
-        body: JSON.stringify({ username, password: newUserPassword, role: newUserRole }),
-      })
-      handleAuthFailure(res)
-      if (!res.ok) { setUserError(await extractError(res)); return }
-      setNewUsername(''); setNewUserPassword(''); setNewUserRole('viewer')
-      await loadUsers()
-    } catch (e) {
-      setUserError(e instanceof Error ? e.message : 'Network error')
-    } finally { setUserBusy(false) }
-  }, [newUsername, newUserPassword, newUserRole, loadUsers])
-
-  const handleDeleteUser = useCallback(async (username: string) => {
-    setUserError(null)
-    setUserBusy(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/users/${encodeURIComponent(username)}`, {
-        method: 'DELETE', headers: getAuthHeaders(),
-      })
-      handleAuthFailure(res)
-      if (!res.ok) { setUserError(await extractError(res)); return }
-      await loadUsers()
-    } catch (e) {
-      setUserError(e instanceof Error ? e.message : 'Network error')
-    } finally { setUserBusy(false) }
-  }, [loadUsers])
   const [loadingData, setLoadingData] = useState(false)
 
   const loadAll = useCallback(async () => {
@@ -1114,84 +1053,6 @@ export function ClusterConfigPanel() {
                 </tr>
               ))}</tbody>
             </table>
-          </div>
-        )}
-      </ConfigSection>
-
-      {/* ═══════════════════════════════════════════════════════════ */}
-      {/*  Users & Access */}
-      {/* ═══════════════════════════════════════════════════════════ */}
-      <ConfigSection title="Users & Access" icon="users" iconColor="var(--primary)" expanded={!!sections.users} onToggle={() => toggleSection('users')}>
-        <div className="storage-table-wrapper">
-          <table className="storage-table">
-            <thead><tr><th>User</th><th>Role</th><th>Type</th><th>Actions</th></tr></thead>
-            <tbody>
-              {users.length === 0 ? (
-                <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-tertiary)' }}>Loading users...</td></tr>
-              ) : users.map(u => (
-                <tr key={u.username}>
-                  <td className="cell-mono">{u.username}</td>
-                  <td>{u.role === 'admin' ? <span className="badge badge-success">Admin</span> : <span className="badge badge-muted">Viewer</span>}</td>
-                  <td>{u.builtin ? <span className="badge badge-muted">Built-in</span> : 'Custom'}</td>
-                  <td>
-                    {u.builtin ? (
-                      <span style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>Cannot remove</span>
-                    ) : u.username === session?.username ? (
-                      <span style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>Signed in</span>
-                    ) : (
-                      <button
-                        className="refresh-btn"
-                        disabled={!isAdmin || userBusy}
-                        onClick={() => handleDeleteUser(u.username)}
-                        title={isAdmin ? `Remove user ${u.username}` : 'Admin role required'}
-                        style={{ padding: '4px 10px', color: isAdmin ? 'var(--danger)' : undefined, borderColor: isAdmin ? 'rgba(var(--danger-rgb), 0.4)' : undefined }}
-                      >
-                        <Icon name="trash-2" size={13} />
-                        <span>Remove</span>
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {isAdmin ? (
-          <div style={{ marginTop: 16 }}>
-            <div className="config-form-row">
-              <div className="config-form-group config-form-grow">
-                <label className="config-form-label" htmlFor="user-new-name">Username</label>
-                <input id="user-new-name" className="config-form-input" value={newUsername} onChange={e => setNewUsername(e.target.value)} placeholder="e.g. alice" autoComplete="off" />
-              </div>
-              <div className="config-form-group config-form-grow">
-                <label className="config-form-label" htmlFor="user-new-password">Password</label>
-                <input id="user-new-password" className="config-form-input" type="password" value={newUserPassword} onChange={e => setNewUserPassword(e.target.value)} placeholder="At least 6 characters" autoComplete="new-password" />
-              </div>
-              <div className="config-form-group" style={{ width: 170 }}>
-                <label className="config-form-label" htmlFor="user-new-role">Role</label>
-                <select id="user-new-role" className="config-form-input" value={newUserRole} onChange={e => setNewUserRole(e.target.value === 'admin' ? 'admin' : 'viewer')}>
-                  <option value="viewer">Viewer (read only)</option>
-                  <option value="admin">Admin (read + write)</option>
-                </select>
-              </div>
-            </div>
-            {userError && <div className="config-form-error">{userError}</div>}
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                className="refresh-btn"
-                onClick={handleCreateUser}
-                disabled={userBusy || !newUsername.trim() || !newUserPassword}
-                style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)', borderColor: 'var(--primary)' }}
-              >
-                <Icon name="plus" size={14} />
-                <span>{userBusy ? 'Working...' : 'Create User'}</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="config-form-hint" style={{ marginTop: 14 }}>
-            <Icon name="lock" size={12} /> Only an admin account can create or remove users.
           </div>
         )}
       </ConfigSection>
