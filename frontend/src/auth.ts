@@ -104,6 +104,44 @@ export function handleAuthFailure(res: Response) {
   if (res.status === 401 && getSession()) clearSession()
 }
 
+/** JSON headers with the session token for admin-only API calls. */
+export function getAuthHeaders(): Record<string, string> {
+  const h: Record<string, string> = { 'Content-Type': 'application/json' }
+  const session = getSession()
+  if (session?.token) h['X-Super-User-Token'] = session.token
+  return h
+}
+
+/** Human-readable message for a parsed error body. */
+export function apiErrorMessage(body: unknown, status = 0, fallback = `Request failed (HTTP ${status})`): string {
+  const b = body as { detail?: unknown; error?: string; message?: string } | null
+  if (b && Array.isArray(b.detail)) {
+    const parts = (b.detail as Array<{ loc?: unknown[]; msg?: string }>)
+      .map(d => {
+        const field = Array.isArray(d.loc) ? d.loc.slice(1).join('.') : ''
+        return field ? `${field}: ${d.msg}` : d.msg
+      })
+      .filter(Boolean)
+    return parts.join('; ') || `Validation error (HTTP ${status})`
+  }
+  if (b && typeof b.detail === 'string') return b.detail
+  if (b && typeof b.error === 'string') return b.error
+  if (b && typeof b.message === 'string') return b.message
+  return fallback
+}
+
+/** Read a failed response and return a human-readable message. */
+export async function extractError(res: Response): Promise<string> {
+  const txt = await res.text().catch(() => '')
+  try {
+    const msg = apiErrorMessage(JSON.parse(txt), res.status, '')
+    if (msg) return msg
+  } catch {
+    // Non-JSON body: fall through to the raw text.
+  }
+  return txt || `HTTP ${res.status}`
+}
+
 /** Seconds left before the session token expires, or null when unknown. */
 export function getSessionSecondsRemaining(
   session: Session | null | undefined,

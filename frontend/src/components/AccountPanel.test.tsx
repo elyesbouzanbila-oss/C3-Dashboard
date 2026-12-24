@@ -82,7 +82,7 @@ describe('AccountPanel', () => {
   })
 
   it('revokes another session and reloads the list', async () => {
-    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
       if (init?.method === 'DELETE') {
         return Promise.resolve(jsonResponse({ status: 'success', data: { id: 'sess-other', revoked: true } }))
       }

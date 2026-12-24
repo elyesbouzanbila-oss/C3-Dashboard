@@ -24,6 +24,7 @@ named ports, notProtocol) are skipped and reported through ``warnings``.
 import ipaddress
 from typing import Any, Dict, List, Optional, Tuple
 
+from services.policy_simulator import policy_label
 from services.utils import calico_selector_matches, selector_is_supported
 
 _PROTOCOL_NUMBERS = {
@@ -58,13 +59,6 @@ def _norm_protocol(value: Any) -> Optional[str]:
     if raw.isdigit():
         return _PROTOCOL_NUMBERS.get(raw, raw)
     return _PROTOCOL_ALIASES.get(raw, raw)
-
-
-def _policy_label(policy: Dict[str, Any]) -> str:
-    """Human-readable policy name (namespace/name for namespaced policies)."""
-    name = policy.get("name") or "(unnamed)"
-    namespace = policy.get("namespace")
-    return f"{namespace}/{name}" if namespace else str(name)
 
 
 def _rule_action(rule: Dict[str, Any]) -> str:
@@ -104,7 +98,7 @@ def _namespace_selector_matches(
         _warn(
             warnings,
             seen_warnings,
-            f"Policy '{_policy_label(policy)}' uses a namespace selector this tool cannot evaluate: {selector}",
+            f"Policy '{policy_label(policy)}' uses a namespace selector this tool cannot evaluate: {selector}",
         )
         return False
     return calico_selector_matches(_namespace_labels_for(namespace_labels, namespace), selector)
@@ -127,7 +121,7 @@ def _selector_matches_pod(
         _warn(
             warnings,
             seen,
-            f"Policy '{_policy_label(policy)}' uses selector syntax this tool cannot evaluate: {selector}",
+            f"Policy '{policy_label(policy)}' uses selector syntax this tool cannot evaluate: {selector}",
         )
         return False
     return calico_selector_matches(pod.get("labels") or {}, selector)
@@ -248,7 +242,7 @@ def _peer_matches(
     has_nets = bool(nets)
     has_service_accounts = bool(service_accounts)
 
-    label = _policy_label(policy)
+    label = policy_label(policy)
     if has_service_accounts:
         _warn(
             warnings,
@@ -322,7 +316,7 @@ def _rule_matches(
     seen: set,
 ) -> bool:
     """True when a single rule matches the queried traffic."""
-    label = _policy_label(policy)
+    label = policy_label(policy)
     cap_dir = direction.capitalize()
 
     if rule.get("http"):
@@ -420,7 +414,7 @@ def _evaluate_direction(
         }
 
     for policy in applicable:
-        label = _policy_label(policy)
+        label = policy_label(policy)
         tier = policy.get("tier")
         if tier and tier != "default":
             _warn(

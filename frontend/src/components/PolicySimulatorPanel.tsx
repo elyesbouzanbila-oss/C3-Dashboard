@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useDashboard, useTabSubscription } from '../context/DashboardContext'
 import { DataSourceBadge } from './DataSourceBadge'
 import { Icon } from './Icon'
-import { getSession, handleAuthFailure } from '../auth'
+import { apiErrorMessage, getAuthHeaders, handleAuthFailure } from '../auth'
 import type {
   DataSourceStatus,
   PolicyDraftPayload,
@@ -56,29 +56,6 @@ function emptyForm(): DraftForm {
 
 function emptyRule(): DraftRuleForm {
   return { action: 'Allow', protocol: '', ports: '', peer: '' }
-}
-
-function authHeaders(): Record<string, string> {
-  const h: Record<string, string> = { 'Content-Type': 'application/json' }
-  const session = getSession()
-  if (session?.token) h['X-Super-User-Token'] = session.token
-  return h
-}
-
-function apiError(body: unknown, res: Response): string {
-  const b = body as { detail?: unknown; error?: string } | null
-  if (b && typeof b.detail === 'string') return b.detail
-  if (b && Array.isArray(b.detail)) {
-    const parts = (b.detail as Array<{ loc?: unknown[]; msg?: string }>)
-      .map(d => {
-        const field = Array.isArray(d.loc) ? d.loc.slice(1).join('.') : ''
-        return field ? `${field}: ${d.msg}` : d.msg
-      })
-      .filter(Boolean)
-    if (parts.length) return parts.join('; ')
-  }
-  if (b && typeof b.error === 'string') return b.error
-  return `Request failed (HTTP ${res.status})`
 }
 
 function ruleToForm(raw: Record<string, unknown> | undefined, direction: Direction): DraftRuleForm {
@@ -322,12 +299,12 @@ export function PolicySimulatorPanel() {
       const params = new URLSearchParams({ name, type })
       if (namespace) params.set('namespace', namespace)
       const res = await fetch(`${API_BASE_URL}/api/cni/policies/draft?${params.toString()}`, {
-        headers: authHeaders(),
+        headers: getAuthHeaders(),
       })
       handleAuthFailure(res)
       const body = await res.json().catch(() => null)
       if (!res.ok || !body || (body.status !== 'success' && body.status !== 'mock') || !body.data) {
-        setError(apiError(body, res))
+        setError(apiErrorMessage(body, res.status))
         return
       }
       const d = body.data as {
@@ -380,7 +357,7 @@ export function PolicySimulatorPanel() {
     try {
       const res = await fetch(`${API_BASE_URL}/api/cni/policies/simulate`, {
         method: 'POST',
-        headers: authHeaders(),
+        headers: getAuthHeaders(),
         body: JSON.stringify(payload),
       })
       handleAuthFailure(res)
@@ -388,7 +365,7 @@ export function PolicySimulatorPanel() {
       if (!res.ok) {
         setSimResult(null)
         setSimulatedPayload(null)
-        setError(apiError(body, res))
+        setError(apiErrorMessage(body, res.status))
         return
       }
       if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
@@ -418,13 +395,13 @@ export function PolicySimulatorPanel() {
     try {
       const res = await fetch(`${API_BASE_URL}/api/cni/policies/apply`, {
         method: 'POST',
-        headers: authHeaders(),
+        headers: getAuthHeaders(),
         body: JSON.stringify(formPayload),
       })
       handleAuthFailure(res)
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        setError(apiError(body, res))
+        setError(apiErrorMessage(body, res.status))
         return
       }
       if (body?.status === 'success') {

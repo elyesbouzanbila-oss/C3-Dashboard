@@ -175,6 +175,10 @@ async function fetchWithRetry(url: string, retries = 2): Promise<Response | null
   return null
 }
 
+function toStatus(status: string | undefined): DataSourceStatus {
+  return status === 'success' ? 'live' : status === 'mock' ? 'mock' : 'error'
+}
+
 // ─── Provider ───────────────────────────────────────────────────
 export function DashboardProvider({ children }: { children: ReactNode }) {
   // ── Loading / error ─────────────────────────────────────────
@@ -258,28 +262,28 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (nodesRes?.ok) {
       const d: ApiResponse<CalicoNodeStatus[]> = await nodesRes.json()
       setCniNodes(d.data || [])
-      setCniNodesStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setCniNodesStatus(toStatus(d.status))
     } else {
       setCniNodesStatus('error')
     }
     if (poolsRes?.ok) {
       const d: ApiResponse<IPPool[]> = await poolsRes.json()
       setIpPools(d.data || [])
-      setIpPoolsStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setIpPoolsStatus(toStatus(d.status))
     } else {
       setIpPoolsStatus('error')
     }
     if (ipamRes?.ok) {
       const d: ApiResponse<IPAMBlockSummary[]> = await ipamRes.json()
       setIpamBlocks(d.data || [])
-      setIpamStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setIpamStatus(toStatus(d.status))
     } else {
       setIpamStatus('error')
     }
     if (policiesRes?.ok) {
       const d: ApiResponse<CniPolicy[]> = await policiesRes.json()
       setCniPolicies(d.data || [])
-      setPoliciesStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setPoliciesStatus(toStatus(d.status))
     } else {
       setPoliciesStatus('error')
     }
@@ -295,7 +299,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (res?.ok) {
       const d: ApiResponse<{ nodes: CniTopologyNode[]; edges: CniTopologyEdge[] }> = await res.json()
       setCniTopology(d.data || null)
-      setTopologyStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setTopologyStatus(toStatus(d.status))
     } else {
       setTopologyStatus('error')
     }
@@ -306,7 +310,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (res?.ok) {
       const d: ApiResponse<FelixMetrics> = await res.json()
       setFelixMetrics(d.data || null)
-      setFelixStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setFelixStatus(toStatus(d.status))
     } else {
       setFelixStatus('error')
     }
@@ -326,7 +330,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (res?.ok) {
       const d: ApiResponse<PolicyMatrixData> = await res.json()
       setPolicyMatrix(d.data || null)
-      setPolicyMatrixStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setPolicyMatrixStatus(toStatus(d.status))
     } else {
       setPolicyMatrixStatus('error')
     }
@@ -345,14 +349,14 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (rbacRes?.ok) {
       const d: ApiResponse<RbacBinding[]> = await rbacRes.json()
       setRbacBindings(d.data || [])
-      setRbacBindingsStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setRbacBindingsStatus(toStatus(d.status))
     } else {
       setRbacBindingsStatus('error')
     }
     if (privRes?.ok) {
       const d: ApiResponse<PrivilegedPod[]> = await privRes.json()
       setPrivilegedPods(d.data || [])
-      setPrivilegedPodsStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setPrivilegedPodsStatus(toStatus(d.status))
     } else {
       setPrivilegedPodsStatus('error')
     }
@@ -405,7 +409,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             ? d.degraded
             : [],
       )
-      setAlertsStatus(d.status === 'success' ? 'live' : d.status === 'mock' ? 'mock' : 'error')
+      setAlertsStatus(toStatus(d.status))
     } else {
       setAlertsStatus('error')
     }

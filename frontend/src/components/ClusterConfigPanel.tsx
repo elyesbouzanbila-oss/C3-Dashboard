@@ -3,7 +3,7 @@ import { useDashboard } from '../context/DashboardContext'
 import { Icon, type IconName } from './Icon'
 import { EmptyState } from './EmptyState'
 import { SuperUserModal } from './SuperUserModal'
-import { useSession, saveSession, clearSession, getSession, handleAuthFailure } from '../auth'
+import { useSession, saveSession, clearSession, getSession, getAuthHeaders, extractError, handleAuthFailure } from '../auth'
 import type {
   K8sNamespace, K8sService, K8sConfigMap,
   K8sSecret, K8sDeployment, K8sNode, ConfigSettings,
@@ -17,19 +17,6 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 type FormValue = string | number | boolean | string[] | null | undefined
 
 // ═══════════════════════════════════════════════════════════════════
-//  Session auth helpers
-// ═══════════════════════════════════════════════════════════════════
-
-function getAuthHeaders(): Record<string, string> {
-  const h: Record<string, string> = { 'Content-Type': 'application/json' }
-  // Short-lived session token minted at login (15-min TTL).
-  // The raw password is never sent on write requests.
-  const session = getSession()
-  if (session?.token) h['X-Super-User-Token'] = session.token
-  return h
-}
-
-// ═══════════════════════════════════════════════════════════════════
 //  Fetch helpers
 // ═══════════════════════════════════════════════════════════════════
 
@@ -40,32 +27,6 @@ async function listResource<T>(path: string): Promise<T[]> {
     const d = await res.json()
     return d.data || []
   } catch { return [] }
-}
-
-/** Extract a human-readable message from a FastAPI / K8s error response. */
-async function extractError(res: Response): Promise<string> {
-  // Read the body ONCE as text, then try JSON.parse — avoids the double-consume
-  // bug where res.json() throws after reading the stream and res.text() returns ''.
-  const txt = await res.text().catch(() => '')
-  try {
-    const data = JSON.parse(txt)
-    // FastAPI 422: {detail: [{loc: [...], msg, type}]}
-    if (data?.detail && Array.isArray(data.detail)) {
-      const parts = (data.detail as Array<{ loc?: unknown[]; msg?: string }>)
-        .map(d => {
-          const field = Array.isArray(d.loc) ? d.loc.slice(1).join('.') : 'field'
-          return `${field}: ${d.msg}`
-        })
-        .filter(Boolean)
-      return parts.join('; ') || `Validation error (HTTP ${res.status})`
-    }
-    // FastAPI HTTPException: {detail: "..."}
-    if (typeof data?.detail === 'string') return data.detail
-    if (typeof data?.message === 'string') return data.message
-    return JSON.stringify(data).slice(0, 400) || txt || `HTTP ${res.status}`
-  } catch {
-    return txt || `HTTP ${res.status}`
-  }
 }
 
 async function deleteResource(path: string): Promise<string | null> {
@@ -273,29 +234,25 @@ export function ClusterConfigPanel() {
 
   const loadAll = useCallback(async () => {
     setLoadingData(true)
-    const data = await Promise.all([
+    const [ns, svcs, cms, secs, deps, nodes] = await Promise.all([
       listResource<K8sNamespace>('/api/config/namespaces'),
       listResource<K8sService>('/api/config/services'),
       listResource<K8sConfigMap>('/api/config/configmaps'),
       listResource<K8sSecret>('/api/config/secrets'),
       listResource<K8sDeployment>('/api/config/deployments'),
       listResource<K8sNode>('/api/config/nodes'),
-      listResource<ConfigSettings>('/api/config/settings'),
     ])
-    setNamespaces(data[0])
-    setServices(data[1])
-    setConfigMaps(data[2])
-    setSecrets(data[3])
-    setDeployments(data[4])
-    setK8sNodes(data[5])
-    if (data[6]?.length) setSettings(data[6] as unknown as ConfigSettings)
-    else {
-      try {
-        const r = await fetch(`${API_BASE_URL}/api/config/settings`)
-        const d = await r.json()
-        if (d.data) setSettings(d.data)
-      } catch { /* ignore */ }
-    }
+    setNamespaces(ns)
+    setServices(svcs)
+    setConfigMaps(cms)
+    setSecrets(secs)
+    setDeployments(deps)
+    setK8sNodes(nodes)
+    try {
+      const r = await fetch(`${API_BASE_URL}/api/config/settings`)
+      const d = await r.json()
+      if (d.data) setSettings(d.data)
+    } catch { /* ignore */ }
     setLoadingData(false)
   }, [])
 

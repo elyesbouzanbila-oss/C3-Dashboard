@@ -3,7 +3,7 @@ import { useTabSubscription } from '../context/DashboardContext'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
-import { getSession, handleAuthFailure, useSession } from '../auth'
+import { apiErrorMessage, getAuthHeaders, handleAuthFailure, useSession } from '../auth'
 import type {
   DataSourceStatus,
   DriftChange,
@@ -13,13 +13,6 @@ import type {
 } from '../types'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
-
-function apiError(body: unknown, res: Response): string {
-  const b = body as { detail?: unknown; error?: string } | null
-  if (b && typeof b.detail === 'string') return b.detail
-  if (b && typeof b.error === 'string') return b.error
-  return `Request failed (HTTP ${res.status})`
-}
 
 function formatValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '(none)'
@@ -138,7 +131,7 @@ export function PolicyDriftPanel() {
       const res = await fetch(`${API_BASE_URL}/api/cni/policies/drift`)
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        setError(apiError(body, res))
+        setError(apiErrorMessage(body, res.status))
         setStatus('error')
         return
       }
@@ -166,13 +159,6 @@ export function PolicyDriftPanel() {
     return () => window.clearTimeout(timer)
   }, [load])
 
-  const authHeaders = (): Record<string, string> => {
-    const h: Record<string, string> = {}
-    const current = getSession()
-    if (current?.token) h['X-Super-User-Token'] = current.token
-    return h
-  }
-
   const saveBaseline = async () => {
     setBusy('save')
     setError(null)
@@ -180,12 +166,12 @@ export function PolicyDriftPanel() {
     try {
       const res = await fetch(`${API_BASE_URL}/api/cni/policies/baseline`, {
         method: 'POST',
-        headers: authHeaders(),
+        headers: getAuthHeaders(),
       })
       handleAuthFailure(res)
       const body = await res.json().catch(() => null)
       if (!res.ok || body?.status !== 'success') {
-        setError(apiError(body, res))
+        setError(apiErrorMessage(body, res.status))
         return
       }
       setNotice(`Baseline saved with ${body.data.policy_count} policies.`)
@@ -204,12 +190,12 @@ export function PolicyDriftPanel() {
     try {
       const res = await fetch(`${API_BASE_URL}/api/cni/policies/baseline`, {
         method: 'DELETE',
-        headers: authHeaders(),
+        headers: getAuthHeaders(),
       })
       handleAuthFailure(res)
       const body = await res.json().catch(() => null)
       if (!res.ok || body?.status !== 'success') {
-        setError(apiError(body, res))
+        setError(apiErrorMessage(body, res.status))
         return
       }
       setNotice('Baseline deleted.')

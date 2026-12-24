@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  apiErrorMessage,
   clearSession,
+  extractError,
+  getAuthHeaders,
   getSession,
   handleAuthFailure,
   saveSession,
@@ -15,31 +18,6 @@ const BUILTIN_USER = 'super-user'
 interface AccountPanelProps {
   /** Optional bump so parent actions (role change, deletion) refresh sessions. */
   refreshSignal?: number
-}
-
-function getAuthHeaders(): Record<string, string> {
-  const h: Record<string, string> = { 'Content-Type': 'application/json' }
-  const session = getSession()
-  if (session?.token) h['X-Super-User-Token'] = session.token
-  return h
-}
-
-async function extractError(res: Response): Promise<string> {
-  const txt = await res.text().catch(() => '')
-  try {
-    const data = JSON.parse(txt)
-    if (typeof data?.detail === 'string') return data.detail
-    if (data?.detail && Array.isArray(data.detail)) {
-      return (data.detail as Array<{ loc?: unknown[]; msg?: string }>)
-        .map(d => d.msg || 'Invalid value')
-        .filter(Boolean)
-        .join('; ') || `Validation error (HTTP ${res.status})`
-    }
-    if (typeof data?.message === 'string') return data.message
-    return txt || `HTTP ${res.status}`
-  } catch {
-    return txt || `HTTP ${res.status}`
-  }
 }
 
 function formatClock(epochSeconds: number): string {
@@ -171,11 +149,7 @@ export function AccountPanel({ refreshSignal = 0 }: AccountPanelProps) {
       handleAuthFailure(res)
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setPasswordError(
-          typeof body.detail === 'string'
-            ? body.detail
-            : await extractError(new Response(JSON.stringify(body), { status: res.status })),
-        )
+        setPasswordError(apiErrorMessage(body, res.status))
         return
       }
       const data = body.data || {}

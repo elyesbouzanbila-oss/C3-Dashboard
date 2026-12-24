@@ -3,6 +3,7 @@ Cluster management endpoints — comprehensive CRUD for all major K8s resources
 with super-user session-token protection for write operations.
 """
 
+from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
@@ -300,10 +301,6 @@ class DeploymentImageUpdate(BaseModel):
 class ScaleRequest(BaseModel):
     replicas: int = Field(..., ge=0, le=1000)
 
-class RestartResponse(BaseModel):
-    status: str
-    message: str
-
 
 # ═══════════════════════════════════════════════════════════════════
 #  READ ENDPOINTS (no auth required)
@@ -590,6 +587,17 @@ def _raise_k8s_error(exc: Exception, context: str) -> None:
     raise HTTPException(status_code=500, detail="Internal server error")
 
 
+@asynccontextmanager
+async def _k8s_write(api_client, context: str):
+    """Guard and error-map a cluster write: 503 without a client, mapped K8s errors."""
+    if api_client is None:
+        raise HTTPException(status_code=503, detail="Kubernetes API not available")
+    try:
+        yield
+    except Exception as e:
+        _raise_k8s_error(e, context)
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  WRITE ENDPOINTS (super user auth required)
 # ═══════════════════════════════════════════════════════════════════
@@ -598,253 +606,161 @@ def _raise_k8s_error(exc: Exception, context: str) -> None:
 
 @router.post("/ippools", status_code=201)
 async def create_ip_pool_endpoint(pool: IPPoolCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create IP pool"):
         await config_service.create_ip_pool(api_client, pool.model_dump())
-        return {"status": "success", "data": {"name": pool.name, "cidr": pool.cidr}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create IP pool")
+    return {"status": "success", "data": {"name": pool.name, "cidr": pool.cidr}}
 
 @router.put("/ippools/{name}")
 async def update_ip_pool_endpoint(name: str, pool: IPPoolUpdate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Update IP pool {name}"):
         update_data = {k: v for k, v in pool.model_dump().items() if v is not None}
         await config_service.update_ip_pool(api_client, name, update_data)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Update IP pool {name}")
+    return {"status": "success", "data": {"name": name}}
 
 @router.delete("/ippools/{name}")
 async def delete_ip_pool_endpoint(name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Delete IP pool {name}"):
         await config_service.delete_ip_pool(api_client, name)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Delete IP pool {name}")
+    return {"status": "success", "data": {"name": name}}
 
 # ─── BGP Peer write ─────────────────────────────────────────────
 
 @router.post("/bgppeers", status_code=201)
 async def create_bgp_peer_endpoint(peer: BGPPeerCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create BGP peer"):
         await config_service.create_bgp_peer(api_client, peer.model_dump())
-        return {"status": "success", "data": {"name": peer.name, "peer_ip": peer.peer_ip}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create BGP peer")
+    return {"status": "success", "data": {"name": peer.name, "peer_ip": peer.peer_ip}}
 
 @router.put("/bgppeers/{name}")
 async def update_bgp_peer_endpoint(name: str, peer: BGPPeerUpdate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Update BGP peer {name}"):
         update_data = {k: v for k, v in peer.model_dump().items() if v is not None}
         await config_service.update_bgp_peer(api_client, name, update_data)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Update BGP peer {name}")
+    return {"status": "success", "data": {"name": name}}
 
 @router.delete("/bgppeers/{name}")
 async def delete_bgp_peer_endpoint(name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Delete BGP peer {name}"):
         await config_service.delete_bgp_peer(api_client, name)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Delete BGP peer {name}")
+    return {"status": "success", "data": {"name": name}}
 
 # ─── Namespace write ────────────────────────────────────────────
 
 @router.post("/namespaces", status_code=201)
 async def create_namespace_endpoint(ns: NamespaceCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create namespace"):
         await config_service.create_namespace(api_client, ns.name)
-        return {"status": "success", "data": {"name": ns.name}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create namespace")
+    return {"status": "success", "data": {"name": ns.name}}
 
 @router.delete("/namespaces/{name}")
 async def delete_namespace_endpoint(name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Delete namespace {name}"):
         await config_service.delete_namespace(api_client, name)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Delete namespace {name}")
+    return {"status": "success", "data": {"name": name}}
 
 # ─── Service write ──────────────────────────────────────────────
 
 @router.post("/services", status_code=201)
 async def create_service_endpoint(svc: ServiceCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create service"):
         await config_service.create_service(api_client, svc.model_dump())
-        return {"status": "success", "data": {"name": svc.name, "namespace": svc.namespace}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create service")
+    return {"status": "success", "data": {"name": svc.name, "namespace": svc.namespace}}
 
 @router.put("/services/{namespace}/{name}")
 async def update_service_endpoint(namespace: str, name: str, svc: ServiceUpdate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Update service {namespace}/{name}"):
         update_data = {k: v for k, v in svc.model_dump().items() if v is not None}
         await config_service.update_service(api_client, namespace, name, update_data)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Update service {namespace}/{name}")
+    return {"status": "success", "data": {"name": name}}
 
 @router.delete("/services/{namespace}/{name}")
 async def delete_service_endpoint(namespace: str, name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Delete service {namespace}/{name}"):
         await config_service.delete_service(api_client, namespace, name)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Delete service {namespace}/{name}")
+    return {"status": "success", "data": {"name": name}}
 
 # ─── ConfigMap write ────────────────────────────────────────────
 
 @router.post("/configmaps", status_code=201)
 async def create_configmap_endpoint(cm: ConfigMapCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create configmap"):
         await config_service.create_configmap(api_client, cm.model_dump())
-        return {"status": "success", "data": {"name": cm.name, "namespace": cm.namespace}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create configmap")
+    return {"status": "success", "data": {"name": cm.name, "namespace": cm.namespace}}
 
 @router.put("/configmaps/{namespace}/{name}")
 async def update_configmap_endpoint(namespace: str, name: str, cm: ConfigMapUpdate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Update configmap {namespace}/{name}"):
         await config_service.update_configmap(api_client, namespace, name, cm.model_dump())
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Update configmap {namespace}/{name}")
+    return {"status": "success", "data": {"name": name}}
 
 @router.delete("/configmaps/{namespace}/{name}")
 async def delete_configmap_endpoint(namespace: str, name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Delete configmap {namespace}/{name}"):
         await config_service.delete_configmap(api_client, namespace, name)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Delete configmap {namespace}/{name}")
+    return {"status": "success", "data": {"name": name}}
 
 # ─── Secret write ───────────────────────────────────────────────
 
 @router.post("/secrets", status_code=201)
 async def create_secret_endpoint(secret: SecretCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create secret"):
         await config_service.create_secret(api_client, secret.model_dump())
-        return {"status": "success", "data": {"name": secret.name, "namespace": secret.namespace}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create secret")
+    return {"status": "success", "data": {"name": secret.name, "namespace": secret.namespace}}
 
 @router.put("/secrets/{namespace}/{name}")
 async def update_secret_endpoint(namespace: str, name: str, secret: SecretUpdate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Update secret {namespace}/{name}"):
         update_data = {k: v for k, v in secret.model_dump().items() if v is not None}
         await config_service.update_secret(api_client, namespace, name, update_data)
-        return {"status": "success", "data": {"name": name, "namespace": namespace}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Update secret {namespace}/{name}")
+    return {"status": "success", "data": {"name": name, "namespace": namespace}}
 
 @router.delete("/secrets/{namespace}/{name}")
 async def delete_secret_endpoint(namespace: str, name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Delete secret {namespace}/{name}"):
         await config_service.delete_secret(api_client, namespace, name)
-        return {"status": "success", "data": {"name": name}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Delete secret {namespace}/{name}")
+    return {"status": "success", "data": {"name": name}}
 
 # ─── Deployment write ─────────────────────────────────────────
 
 @router.post("/deployments", status_code=201)
 async def create_deployment_endpoint(dep: DeploymentCreate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, "Create deployment"):
         await config_service.create_deployment(api_client, dep.model_dump())
-        return {"status": "success", "data": {"name": dep.name, "namespace": dep.namespace}}
-    except Exception as e:
-        _raise_k8s_error(e, "Create deployment")
+    return {"status": "success", "data": {"name": dep.name, "namespace": dep.namespace}}
 
 @router.put("/deployments/{namespace}/{name}/image")
 async def update_deployment_image_endpoint(namespace: str, name: str, body: DeploymentImageUpdate, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Update deployment {namespace}/{name} image"):
         await config_service.update_deployment_image(api_client, namespace, name, body.image)
-        return {"status": "success", "data": {"name": name, "namespace": namespace, "image": body.image}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Update deployment {namespace}/{name} image")
+    return {"status": "success", "data": {"name": name, "namespace": namespace, "image": body.image}}
 
 # ─── Deployment operations ──────────────────────────────────────
 
 @router.post("/deployments/{namespace}/{name}/scale")
 async def scale_deployment_endpoint(namespace: str, name: str, req: ScaleRequest, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Scale deployment {namespace}/{name}"):
         await config_service.scale_deployment(api_client, namespace, name, req.replicas)
-        return {"status": "success", "data": {"name": name, "namespace": namespace, "replicas": req.replicas}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Scale deployment {namespace}/{name}")
+    return {"status": "success", "data": {"name": name, "namespace": namespace, "replicas": req.replicas}}
 
 @router.post("/deployments/{namespace}/{name}/restart")
 async def restart_deployment_endpoint(namespace: str, name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Restart deployment {namespace}/{name}"):
         await config_service.restart_deployment(api_client, namespace, name)
-        return {"status": "success", "data": {"name": name, "namespace": namespace, "action": "restart"}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Restart deployment {namespace}/{name}")
+    return {"status": "success", "data": {"name": name, "namespace": namespace, "action": "restart"}}
 
 # ─── Node operations ────────────────────────────────────────────
 
 @router.post("/nodes/{name}/cordon")
 async def cordon_node_endpoint(name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Cordon node {name}"):
         await config_service.cordon_node(api_client, name, True)
-        return {"status": "success", "data": {"name": name, "action": "cordon"}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Cordon node {name}")
+    return {"status": "success", "data": {"name": name, "action": "cordon"}}
 
 @router.post("/nodes/{name}/uncordon")
 async def uncordon_node_endpoint(name: str, api_client=Depends(get_k8s_client), _su=Depends(require_super_user)) -> Dict[str, Any]:
-    if api_client is None:
-        raise HTTPException(status_code=503, detail="Kubernetes API not available")
-    try:
+    async with _k8s_write(api_client, f"Uncordon node {name}"):
         await config_service.cordon_node(api_client, name, False)
-        return {"status": "success", "data": {"name": name, "action": "uncordon"}}
-    except Exception as e:
-        _raise_k8s_error(e, f"Uncordon node {name}")
+    return {"status": "success", "data": {"name": name, "action": "uncordon"}}
 
 
 # ═══════════════════════════════════════════════════════════════════

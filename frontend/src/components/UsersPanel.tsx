@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useDashboard } from '../context/DashboardContext'
 import { Icon, type IconName } from './Icon'
-import { useSession, getSession, handleAuthFailure } from '../auth'
+import { useSession, getSession, handleAuthFailure, getAuthHeaders, extractError } from '../auth'
 import { AccountPanel } from './AccountPanel'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
@@ -47,35 +47,6 @@ const ROLE_INFO: Record<'admin' | 'viewer', RoleInfo> = {
       'Cannot see the Tools tab',
     ],
   },
-}
-
-function getAuthHeaders(): Record<string, string> {
-  const h: Record<string, string> = { 'Content-Type': 'application/json' }
-  const session = getSession()
-  if (session?.token) h['X-Super-User-Token'] = session.token
-  return h
-}
-
-/** Extract a human-readable message from a FastAPI error response. */
-async function extractError(res: Response): Promise<string> {
-  const txt = await res.text().catch(() => '')
-  try {
-    const data = JSON.parse(txt)
-    if (data?.detail && Array.isArray(data.detail)) {
-      return (data.detail as Array<{ loc?: unknown[]; msg?: string }>)
-        .map(d => {
-          const field = Array.isArray(d.loc) ? d.loc.slice(1).join('.') : 'field'
-          return `${field}: ${d.msg}`
-        })
-        .filter(Boolean)
-        .join('; ') || `Validation error (HTTP ${res.status})`
-    }
-    if (typeof data?.detail === 'string') return data.detail
-    if (typeof data?.message === 'string') return data.message
-    return txt || `HTTP ${res.status}`
-  } catch {
-    return txt || `HTTP ${res.status}`
-  }
 }
 
 export function UsersPanel() {

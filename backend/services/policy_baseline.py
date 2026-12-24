@@ -17,6 +17,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from services.policy_simulator import normalize_policy, policy_identity
+
 _LOCK = threading.Lock()
 
 _SCALAR_FIELDS = ("selector", "order", "policy_type", "tier", "namespace_selector")
@@ -36,35 +38,7 @@ def baseline_file() -> Path:
 
 def snapshot_policy(policy: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize the fields that matter for drift comparison."""
-    ptype = policy.get("type") or "GlobalNetworkPolicy"
-    namespace = None if ptype == "GlobalNetworkPolicy" else (policy.get("namespace") or None)
-    raw_types = [str(t).strip().capitalize() for t in (policy.get("policy_type") or ["Ingress"])]
-    policy_types = [t for t in ("Ingress", "Egress") if t in raw_types] or ["Ingress"]
-    order = policy.get("order")
-    if order is not None:
-        try:
-            order = float(order)
-        except (TypeError, ValueError):
-            order = None
-    tier = policy.get("tier") or None
-    if tier == "default":
-        tier = None
-    return {
-        "name": policy.get("name"),
-        "namespace": namespace,
-        "type": ptype,
-        "selector": policy.get("selector") or "",
-        "policy_type": policy_types,
-        "order": order,
-        "tier": tier,
-        "namespace_selector": policy.get("namespace_selector") or None,
-        "ingress": [dict(r) for r in (policy.get("ingress") or []) if isinstance(r, dict)],
-        "egress": [dict(r) for r in (policy.get("egress") or []) if isinstance(r, dict)],
-    }
-
-
-def _key(policy: Dict[str, Any]) -> Tuple[str, Optional[str], str]:
-    return (str(policy.get("type") or ""), policy.get("namespace") or None, str(policy.get("name") or ""))
+    return normalize_policy(policy)
 
 
 def load_baseline() -> Optional[Dict[str, Any]]:
@@ -177,8 +151,8 @@ def compute_policy_drift(
     lists. Each changed policy carries field-level ``changes`` (scalar values
     before/after) and per-direction rule diffs (added / removed / modified).
     """
-    base = {_key(s): s for s in (snapshot_policy(p) for p in baseline_policies if isinstance(p, dict))}
-    curr = {_key(s): s for s in (snapshot_policy(p) for p in current_policies if isinstance(p, dict))}
+    base = {policy_identity(s): s for s in (snapshot_policy(p) for p in baseline_policies if isinstance(p, dict))}
+    curr = {policy_identity(s): s for s in (snapshot_policy(p) for p in current_policies if isinstance(p, dict))}
 
     added = [_summary_policy(curr[k]) for k in sorted(curr) if k not in base]
     removed = [_summary_policy(base[k]) for k in sorted(base) if k not in curr]

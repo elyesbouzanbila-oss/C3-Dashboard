@@ -42,6 +42,9 @@ def normalize_policy(policy: Dict[str, Any]) -> Dict[str, Any]:
             order = float(order)
         except (TypeError, ValueError):
             order = None
+    tier = policy.get("tier") or None
+    if tier == "default":
+        tier = None
     return {
         "name": policy.get("name"),
         "namespace": namespace,
@@ -49,7 +52,7 @@ def normalize_policy(policy: Dict[str, Any]) -> Dict[str, Any]:
         "selector": policy.get("selector") or "",
         "policy_type": types,
         "order": order,
-        "tier": policy.get("tier") or None,
+        "tier": tier,
         "namespace_selector": policy.get("namespace_selector") or None,
         "ingress": _normalize_rules(policy.get("ingress")),
         "egress": _normalize_rules(policy.get("egress")),

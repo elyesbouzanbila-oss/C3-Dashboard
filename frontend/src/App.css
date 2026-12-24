@@ -1983,46 +1983,7 @@ a:focus-visible {
   border: 0;
 }
 
-/* ─── Responsive ──────────────────────────────────────────────── */
 /* ─── Policy Coverage Panel ──────────────────────────────────── */
-.coverage-view-toggle {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 20px;
-}
-
-.coverage-view-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.coverage-view-btn:hover {
-  color: var(--text);
-  border-color: var(--border-hover);
-  background-color: var(--surface-hover);
-}
-
-.coverage-view-btn.active {
-  background-color: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-}
-
-.coverage-view-btn svg {
-  flex-shrink: 0;
-}
-
 /* Summary cards */
 .coverage-summary-cards {
   display: grid;
@@ -4152,6 +4113,10 @@ a:focus-visible {
 .coverage-view-btn.active {
   background: var(--primary);
   color: var(--on-primary);
+}
+
+.coverage-view-btn svg {
+  flex-shrink: 0;
 }
 
 /* ─── Data Source Badge ─────────────────────────────────────── */

@@ -100,10 +100,7 @@ export function FindingsPanel() {
     const items = filter === 'all'
       ? report.findings
       : report.findings.filter(f => f.category === filter)
-    return [...items].sort((a, b) => {
-      const bySeverity = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]
-      return bySeverity !== 0 ? bySeverity : 0
-    })
+    return [...items].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
   }, [report, filter])
 
   const categories = useMemo(() => {

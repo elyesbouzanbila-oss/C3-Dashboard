@@ -356,25 +356,9 @@ async def policy_verdict(
     effective_port = None if normalized_protocol in ("ICMP", "ICMPV6", "ICMP6") else port
 
     try:
-        from services.network_service import get_namespace_labels, get_pods
         from services.policy_verdict import evaluate_policy_verdict
 
-        pods, policies, ns_labels = await asyncio.gather(
-            get_pods(api_client),
-            calico_service.get_cni_policies_detailed(api_client),
-            get_namespace_labels(api_client),
-        )
-        pod_dicts = [
-            {
-                "name": p.name,
-                "namespace": p.namespace,
-                "labels": p.labels or {},
-                "pod_ip": p.pod_ip,
-                "node_name": p.node_name,
-                "phase": p.phase,
-            }
-            for p in pods
-        ]
+        pod_dicts, policies, ns_labels = await _load_pods_policies(api_client)
         source = next(
             (p for p in pod_dicts if p["namespace"] == source_namespace and p["name"] == source_pod),
             None,
@@ -594,16 +578,7 @@ async def save_policy_baseline_endpoint(
         meta = policy_baseline.save_baseline(policies, saved_by=_su)
         return {"status": "success", "data": meta}
     except Exception as e:
-        if is_mock_mode() and not isinstance(e, policy_baseline.BaselineStoreError):
-            from models.mock_data import MOCK_CNI_POLICY_DETAILS
-            try:
-                meta = policy_baseline.save_baseline(MOCK_CNI_POLICY_DETAILS, saved_by=_su)
-                return {"status": "success", "data": meta}
-            except Exception as store_error:
-                e = store_error
         logger.warning(f"Save policy baseline failed: {e}")
-        if isinstance(e, policy_baseline.BaselineStoreError):
-            raise HTTPException(status_code=503, detail="Policy baseline could not be saved")
         _raise_k8s_error(e, "Save policy baseline")
 
 
@@ -659,13 +634,6 @@ async def policy_drift_endpoint(
         }
     except Exception as e:
         logger.warning(f"Policy drift failed: {e}")
-        if is_mock_mode():
-            from models.mock_data import MOCK_CNI_POLICY_DETAILS
-            drift = compute_policy_drift(baseline.get("policies") or [], MOCK_CNI_POLICY_DETAILS)
-            return {
-                "status": "mock",
-                "data": {"has_baseline": True, "baseline": baseline_meta, "drift": drift},
-            }
         return {
             "status": "error",
             "data": None,
