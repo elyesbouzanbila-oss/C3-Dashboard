@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback, Fragment } from 'react'
+import { apiJson } from '../api'
 import { Icon } from './Icon'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -24,10 +23,11 @@ export function ChatPanel() {
 
   // Check AI status on mount
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/ai/status`)
-      .then(res => res.json())
-      .then(data => setAiEnabled(data.enabled))
-      .catch(() => setAiEnabled(false))
+    let cancelled = false
+    void apiJson<{ enabled?: boolean }>('/api/ai/status').then(result => {
+      if (!cancelled) setAiEnabled(Boolean(result.body?.enabled))
+    })
+    return () => { cancelled = true }
   }, [])
 
   // Auto-scroll to bottom when messages change
@@ -69,24 +69,16 @@ export function ChatPanel() {
       content: m.content,
     }))
 
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/ai/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: apiMessages, context: true }),
-      })
-      const data = await res.json()
-      const reply: ChatMessage = { role: 'assistant', content: data.reply || 'No response.' }
-      setMessages(prev => [...prev, reply])
-    } catch {
-      const reply: ChatMessage = {
-        role: 'assistant',
-        content: '⚠️ Failed to reach the AI backend. Make sure the backend is running.',
-      }
-      setMessages(prev => [...prev, reply])
-    } finally {
-      setLoading(false)
-    }
+    const result = await apiJson<{ reply?: string }>('/api/ai/chat', {
+      method: 'POST',
+      body: { messages: apiMessages, context: true },
+    })
+    const replyBody = result.body as { reply?: string } | null
+    const reply: ChatMessage = result.status === 0
+      ? { role: 'assistant', content: '⚠️ Failed to reach the AI backend. Make sure the backend is running.' }
+      : { role: 'assistant', content: replyBody?.reply || 'No response.' }
+    setMessages(prev => [...prev, reply])
+    setLoading(false)
   }, [input, loading, messages])
 
   const handleSubmit = useCallback(

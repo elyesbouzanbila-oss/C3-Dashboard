@@ -5,9 +5,8 @@ import { EmptyState } from './EmptyState'
 import { Skeleton } from './Skeleton'
 import { getPriorityColor } from '../utils'
 import { Icon } from './Icon'
-import { getSession } from '../auth'
+import { apiJson } from '../api'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 const SEVERITIES = ['Critical', 'High', 'Medium', 'Warning'] as const
 
 const TIMELINE_WINDOWS = [
@@ -194,32 +193,22 @@ export function ThreatPanel() {
         setTimelineLoading(true)
         setTimelineError(null)
       }
-      try {
-        const token = getSession()?.token
-        const headers: Record<string, string> = {}
-        if (token) headers['X-Super-User-Token'] = token
-        const res = await fetch(
-          `${API_BASE_URL}/api/threats/timeline?window_minutes=${timelineWindow}`,
-          { headers },
-        )
-        if (cancelled) return
-        if (!res.ok) {
-          setTimelineError(`Timeline unavailable (HTTP ${res.status}).`)
-          return
-        }
-        const d = await res.json()
-        if (cancelled) return
-        const data = d?.data
+      const result = await apiJson<ThreatTimelineData>(
+        `/api/threats/timeline?window_minutes=${timelineWindow}`,
+        { auth: true },
+      )
+      if (cancelled) return
+      if (!result.ok) {
+        setTimelineError(`Timeline unavailable (HTTP ${result.status}).`)
+      } else {
+        const data = result.body?.data
         if (data && Array.isArray(data.buckets)) {
-          setTimeline(data as ThreatTimelineData)
+          setTimeline(data)
         } else {
           setTimelineError('Timeline response was malformed.')
         }
-      } catch {
-        if (!cancelled) setTimelineError('Threat timeline unavailable.')
-      } finally {
-        if (!cancelled) setTimelineLoading(false)
       }
+      if (!cancelled) setTimelineLoading(false)
     }
     void load()
     const interval = setInterval(() => { void load() }, TIMELINE_REFRESH_MS)

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useDashboard } from '../context/DashboardContext'
-import { getSession, handleAuthFailure, useSession } from '../auth'
+import { getSession, useSession } from '../auth'
+import { apiJson } from '../api'
 import type { StaleBlockReleaseResult, StaleIpamBlock } from '../types'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
 import { DonutChart } from './DonutChart'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 function getUtilColor(pct: number): string {
   if (pct >= 90) return 'var(--danger)'
@@ -86,27 +85,22 @@ export function IpamPanel() {
 
   const loadStaleBlocks = useCallback(async () => {
     setStaleError(null)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/cni/ipam/stale-blocks`)
-      if (!res.ok) {
-        setStaleError(`Could not load stale blocks (HTTP ${res.status}).`)
-        return
-      }
-      const d = await res.json().catch(() => ({}))
-      if (d?.status === 'error') {
-        setStaleBlocks([])
-        setSelectedBlocks([])
-        setStaleError(typeof d?.error === 'string' ? d.error : 'Could not load stale IPAM blocks.')
-        return
-      }
-      const list: StaleIpamBlock[] = Array.isArray(d?.data) ? d.data : []
+    const result = await apiJson<StaleIpamBlock[]>('/api/cni/ipam/stale-blocks')
+    const d = result.body
+    if (!result.ok) {
+      setStaleError(result.status === 0
+        ? 'Could not load stale IPAM blocks.'
+        : `Could not load stale blocks (HTTP ${result.status}).`)
+    } else if (d?.status === 'error') {
+      setStaleBlocks([])
+      setSelectedBlocks([])
+      setStaleError(typeof d.error === 'string' ? d.error : 'Could not load stale IPAM blocks.')
+    } else {
+      const list = Array.isArray(d?.data) ? d.data : []
       setStaleBlocks(list)
       setSelectedBlocks(prev => prev.filter(name => list.some(b => b.name === name)))
-    } catch {
-      setStaleError('Could not load stale IPAM blocks.')
-    } finally {
-      setStaleLoaded(true)
     }
+    setStaleLoaded(true)
   }, [])
 
   useEffect(() => {
@@ -140,47 +134,38 @@ export function IpamPanel() {
       return
     }
     setStaleBusy(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/cni/ipam/stale-blocks/release`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Super-User-Token': token,
-        },
-        body: JSON.stringify(
-          mode === 'all' ? { all: true, names: [] } : { all: false, names: selectedBlocks },
-        ),
-      })
-      handleAuthFailure(res)
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setStaleError(
-          typeof body?.detail === 'string'
-            ? body.detail
-            : `Release failed (HTTP ${res.status}).`,
-        )
-        return
+    const result = await apiJson<Partial<StaleBlockReleaseResult>>('/api/cni/ipam/stale-blocks/release', {
+      method: 'POST',
+      body: mode === 'all' ? { all: true, names: [] } : { all: false, names: selectedBlocks },
+      auth: true,
+    })
+    setStaleBusy(false)
+    const body = result.body
+    if (!result.ok) {
+      if (result.status === 0) {
+        setStaleError('Cannot reach the backend to release stale blocks.')
+      } else if (typeof body?.detail === 'string') {
+        setStaleError(body.detail)
+      } else {
+        setStaleError(result.error || `Release failed (HTTP ${result.status}).`)
       }
-      if (body?.status === 'error') {
-        setStaleError(typeof body?.error === 'string' ? body.error : 'Release failed.')
-        return
-      }
-      const data = body?.data as Partial<StaleBlockReleaseResult> | undefined
-      const released = data?.released_count ?? data?.released?.length ?? 0
-      const skipped = data?.skipped_count ?? data?.skipped?.length ?? 0
-      const failures = data?.errors?.length ?? 0
-      let message = `Released ${released} stale block${released === 1 ? '' : 's'}.`
-      if (skipped > 0) message += ` Skipped ${skipped} block${skipped === 1 ? '' : 's'} that were no longer stale.`
-      if (failures > 0) message += ` ${failures} release${failures === 1 ? '' : 's'} failed.`
-      setStaleNotice(message)
-      setSelectedBlocks([])
-      setConfirmRelease(null)
-      await loadStaleBlocks()
-    } catch {
-      setStaleError('Cannot reach the backend to release stale blocks.')
-    } finally {
-      setStaleBusy(false)
+      return
     }
+    if (body?.status === 'error') {
+      setStaleError(typeof body.error === 'string' ? body.error : 'Release failed.')
+      return
+    }
+    const data = body?.data
+    const released = data?.released_count ?? data?.released?.length ?? 0
+    const skipped = data?.skipped_count ?? data?.skipped?.length ?? 0
+    const failures = data?.errors?.length ?? 0
+    let message = `Released ${released} stale block${released === 1 ? '' : 's'}.`
+    if (skipped > 0) message += ` Skipped ${skipped} block${skipped === 1 ? '' : 's'} that were no longer stale.`
+    if (failures > 0) message += ` ${failures} release${failures === 1 ? '' : 's'} failed.`
+    setStaleNotice(message)
+    setSelectedBlocks([])
+    setConfirmRelease(null)
+    await loadStaleBlocks()
   }, [selectedBlocks, loadStaleBlocks])
 
   return (

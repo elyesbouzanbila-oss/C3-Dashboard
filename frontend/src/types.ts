@@ -463,6 +463,8 @@ export interface PolicySimulationResult {
     namespace_selector?: string | null
   }
   replaces_existing: boolean
+  /** Changes against the existing policy when replacing; [] for a new policy. */
+  diff?: DriftChange[]
   selected_pods: Array<{ namespace: string; pod_name: string }>
   selected_count: number
   newly_covered: Array<{ namespace: string; pod_name: string }>
@@ -486,6 +488,27 @@ export interface PolicySimulationResult {
     exposed_before: number
     exposed_after: number
   }>
+  warnings: string[]
+}
+
+export interface PolicyRemovalResult {
+  policy: {
+    name: string
+    namespace?: string | null
+    type: 'NetworkPolicy' | 'GlobalNetworkPolicy'
+  }
+  removed: boolean
+  removed_policy?: Record<string, unknown> | null
+  newly_covered: Array<{ namespace: string; pod_name: string }>
+  newly_covered_count: number
+  newly_exposed: Array<{ namespace: string; pod_name: string }>
+  newly_exposed_count: number
+  changes: PolicySimulationResult['changes']
+  exposed_before: number
+  exposed_after: number
+  covered_before: number
+  covered_after: number
+  namespace_summary: PolicySimulationResult['namespace_summary']
   warnings: string[]
 }
 
@@ -535,6 +558,8 @@ export interface ChangedPolicy {
 export interface PolicyDriftData {
   has_baseline: boolean
   baseline: BaselineMeta | null
+  /** Saved snapshots, newest first (includes the current baseline). */
+  history?: BaselineMeta[]
   drift: {
     summary: {
       added: number
@@ -569,12 +594,22 @@ export interface FindingItem {
   namespace?: string | null
   target: string
   suggestion: string
+  acknowledged?: boolean
+  acknowledged_at?: string | null
+  acknowledged_by?: string | null
 }
 
 export interface FindingsReport {
   generated_at: string
   ipam_threshold_pct: number
-  summary: { critical: number; high: number; medium: number; low: number; total: number }
+  summary: {
+    critical: number
+    high: number
+    medium: number
+    low: number
+    total: number
+    acknowledged?: number
+  }
   by_category: Record<string, number>
   findings: FindingItem[]
   warnings: string[]

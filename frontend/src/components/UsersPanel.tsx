@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useDashboard } from '../context/DashboardContext'
 import { Icon, type IconName } from './Icon'
-import { useSession, getSession, handleAuthFailure, getAuthHeaders, extractError } from '../auth'
+import { useSession, getSession } from '../auth'
+import { apiJson } from '../api'
 import { AccountPanel } from './AccountPanel'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 interface UserRow {
   username: string
@@ -66,14 +65,11 @@ export function UsersPanel() {
 
   const loadUsers = useCallback(async () => {
     if (getSession()?.role !== 'admin') { setUsers([]); return }
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/users`, { headers: getAuthHeaders() })
-      handleAuthFailure(res)
-      if (!res.ok) return
-      const d = await res.json()
-      setUsers(Array.isArray(d.data) ? d.data : [])
-    } catch { /* keep the current list */ }
-    finally { setLoaded(true) }
+    const result = await apiJson<UserRow[]>('/api/auth/users', { auth: true })
+    if (result.ok) {
+      setUsers(Array.isArray(result.body?.data) ? result.body.data : [])
+    }
+    setLoaded(true)
   }, [])
 
   useEffect(() => {
@@ -94,57 +90,45 @@ export function UsersPanel() {
       return
     }
     setUserBusy(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/users`, {
-        method: 'POST', headers: getAuthHeaders(),
-        body: JSON.stringify({ username, password: newUserPassword, role: newUserRole }),
-      })
-      handleAuthFailure(res)
-      if (!res.ok) { setUserError(await extractError(res)); return }
-      setNewUsername(''); setNewUserPassword(''); setNewUserRole('viewer')
-      setUserNotice(`Account "${username}" created with the ${ROLE_INFO[newUserRole].label} role.`)
-      setAccountRefresh(n => n + 1)
-      await loadUsers()
-    } catch (e) {
-      setUserError(e instanceof Error ? e.message : 'Network error')
-    } finally { setUserBusy(false) }
+    const result = await apiJson('/api/auth/users', {
+      method: 'POST',
+      body: { username, password: newUserPassword, role: newUserRole },
+      auth: true,
+    })
+    setUserBusy(false)
+    if (!result.ok) { setUserError(result.error); return }
+    setNewUsername(''); setNewUserPassword(''); setNewUserRole('viewer')
+    setUserNotice(`Account "${username}" created with the ${ROLE_INFO[newUserRole].label} role.`)
+    setAccountRefresh(n => n + 1)
+    await loadUsers()
   }, [newUsername, newUserPassword, newUserRole, loadUsers])
 
   const handleDeleteUser = useCallback(async (username: string) => {
     setUserError(null)
     setUserNotice(null)
     setUserBusy(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/users/${encodeURIComponent(username)}`, {
-        method: 'DELETE', headers: getAuthHeaders(),
-      })
-      handleAuthFailure(res)
-      if (!res.ok) { setUserError(await extractError(res)); return }
-      setUserNotice(`Account "${username}" removed.`)
-      setAccountRefresh(n => n + 1)
-      await loadUsers()
-    } catch (e) {
-      setUserError(e instanceof Error ? e.message : 'Network error')
-    } finally { setUserBusy(false) }
+    const result = await apiJson(`/api/auth/users/${encodeURIComponent(username)}`, {
+      method: 'DELETE', auth: true,
+    })
+    setUserBusy(false)
+    if (!result.ok) { setUserError(result.error); return }
+    setUserNotice(`Account "${username}" removed.`)
+    setAccountRefresh(n => n + 1)
+    await loadUsers()
   }, [loadUsers])
 
   const handleRoleChange = useCallback(async (username: string, role: 'admin' | 'viewer') => {
     setUserError(null)
     setUserNotice(null)
     setUserBusy(true)
-    try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/auth/users/${encodeURIComponent(username)}/role`,
-        { method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify({ role }) },
-      )
-      handleAuthFailure(res)
-      if (!res.ok) { setUserError(await extractError(res)); return }
-      setUserNotice(`Account "${username}" role changed to ${ROLE_INFO[role].label}.`)
-      setAccountRefresh(n => n + 1)
-      await loadUsers()
-    } catch (e) {
-      setUserError(e instanceof Error ? e.message : 'Network error')
-    } finally { setUserBusy(false) }
+    const result = await apiJson(`/api/auth/users/${encodeURIComponent(username)}/role`, {
+      method: 'PATCH', body: { role }, auth: true,
+    })
+    setUserBusy(false)
+    if (!result.ok) { setUserError(result.error); return }
+    setUserNotice(`Account "${username}" role changed to ${ROLE_INFO[role].label}.`)
+    setAccountRefresh(n => n + 1)
+    await loadUsers()
   }, [loadUsers])
 
   if (!isAdmin) {

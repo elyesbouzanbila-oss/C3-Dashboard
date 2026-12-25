@@ -3,13 +3,12 @@ import { useDashboard } from '../context/DashboardContext'
 import { Icon, type IconName } from './Icon'
 import { EmptyState } from './EmptyState'
 import { SuperUserModal } from './SuperUserModal'
-import { useSession, saveSession, clearSession, getSession, getAuthHeaders, extractError, handleAuthFailure } from '../auth'
+import { useSession, saveSession, clearSession, getSession } from '../auth'
+import { apiJson } from '../api'
 import type {
   K8sNamespace, K8sService, K8sConfigMap,
   K8sSecret, K8sDeployment, K8sNode, ConfigSettings,
 } from '../types'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 // Values stored in the shared modal form: strings, numbers, booleans, and the
 // key-array passed in from resource rows. Kept explicit (no `any`) so the
@@ -21,32 +20,18 @@ type FormValue = string | number | boolean | string[] | null | undefined
 // ═══════════════════════════════════════════════════════════════════
 
 async function listResource<T>(path: string): Promise<T[]> {
-  try {
-    const res = await fetch(`${API_BASE_URL}${path}`)
-    if (!res.ok) return []
-    const d = await res.json()
-    return d.data || []
-  } catch { return [] }
+  const result = await apiJson<T[]>(path)
+  return result.ok && Array.isArray(result.body?.data) ? result.body.data : []
 }
 
 async function deleteResource(path: string): Promise<string | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}${path}`, { method: 'DELETE', headers: getAuthHeaders() })
-    handleAuthFailure(res)
-    if (!res.ok) return extractError(res)
-    return null
-  } catch (e) { return e instanceof Error ? e.message : 'Network error' }
+  const result = await apiJson(path, { method: 'DELETE', auth: true })
+  return result.ok ? null : result.error
 }
 
 async function writeResource(path: string, method: string, body: unknown): Promise<string | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}${path}`, {
-      method, headers: getAuthHeaders(), body: JSON.stringify(body),
-    })
-    handleAuthFailure(res)
-    if (!res.ok) return extractError(res)
-    return null
-  } catch (e) { return e instanceof Error ? e.message : 'Network error' }
+  const result = await apiJson(path, { method, body, auth: true })
+  return result.ok ? null : result.error
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -248,11 +233,8 @@ export function ClusterConfigPanel() {
     setSecrets(secs)
     setDeployments(deps)
     setK8sNodes(nodes)
-    try {
-      const r = await fetch(`${API_BASE_URL}/api/config/settings`)
-      const d = await r.json()
-      if (d.data) setSettings(d.data)
-    } catch { /* ignore */ }
+    const settingsResult = await apiJson<ConfigSettings>('/api/config/settings')
+    if (settingsResult.body?.data) setSettings(settingsResult.body.data)
     setLoadingData(false)
   }, [])
 
@@ -315,16 +297,15 @@ export function ClusterConfigPanel() {
       setForm({ name: ds(rec?.name), namespace: ds(rec?.namespace, 'default'), dataLines: '' })
       if (rec) {
         // Fetch full detail (with values) for editing
-        fetch(`${API_BASE_URL}/api/config/configmaps/${rec.namespace}/${rec.name}`)
-          .then(r => r.json())
-          .then(d => {
-            const obj = d?.data?.data || {}
-            setForm(f => ({
-              ...f,
-              dataLines: Object.entries(obj).map(([k, v]) => `${k}=${v}`).join('\n'),
-            }))
-          })
-          .catch(() => {})
+        void apiJson<{ data?: Record<string, unknown> }>(
+          `/api/config/configmaps/${rec.namespace}/${rec.name}`,
+        ).then(result => {
+          const obj = result.body?.data?.data || {}
+          setForm(f => ({
+            ...f,
+            dataLines: Object.entries(obj).map(([k, v]) => `${k}=${v}`).join('\n'),
+          }))
+        })
       }
     } else if (type === 'secret') {
       setForm({ name: ds(rec?.name), namespace: ds(rec?.namespace, 'default'), secretType: ds(rec?.type, 'Opaque'), dataLines: '' })
@@ -332,20 +313,21 @@ export function ClusterConfigPanel() {
         // Reading secret VALUES is super-user-gated on the backend, so the
         // detail fetch must carry the session token (present because the
         // Edit button runs through requireAuth).
-        fetch(`${API_BASE_URL}/api/config/secrets/${rec.namespace}/${rec.name}`, { headers: getAuthHeaders() })
-          .then(r => {
-            handleAuthFailure(r)
-            return r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))
-          })
-          .then(d => {
-            const obj = d?.data?.data || {}
-            setForm(f => ({
-              ...f,
-              secretType: d?.data?.type || f.secretType,
-              dataLines: Object.entries(obj).map(([k, v]) => `${k}=${decodeB64(String(v))}`).join('\n'),
-            }))
-          })
-          .catch(() => setModalError('Could not load secret values — session expired or backend unavailable'))
+        void apiJson<{ type?: string; data?: Record<string, unknown> }>(
+          `/api/config/secrets/${rec.namespace}/${rec.name}`, { auth: true },
+        ).then(result => {
+          if (!result.ok || !result.body?.data) {
+            setModalError('Could not load secret values — session expired or backend unavailable')
+            return
+          }
+          const detail = result.body.data
+          const obj = detail.data || {}
+          setForm(f => ({
+            ...f,
+            secretType: detail.type || f.secretType,
+            dataLines: Object.entries(obj).map(([k, v]) => `${k}=${decodeB64(String(v))}`).join('\n'),
+          }))
+        })
       }
     } else if (type === 'deployment') {
       setForm({

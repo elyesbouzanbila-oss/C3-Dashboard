@@ -1,9 +1,17 @@
 import { useState, useCallback } from 'react'
 import { Icon } from './components/Icon'
 import type { Session, UserRole } from './auth'
+import { apiJson } from './api'
 import './LoginPage.css'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+interface LoginResponse {
+  authenticated?: boolean
+  token?: string
+  username?: string
+  role?: string
+  expires_at?: number
+  detail?: string
+}
 
 // Fixed star positions (viewBox units) so the night sky is deterministic.
 const STARS: Array<[number, number, number]> = [
@@ -32,32 +40,28 @@ export function LoginPage({ onLogin }: LoginPageProps) {
     }
     setLoading(true)
     setError(null)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim().toLowerCase(), password }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (res.ok && data.authenticated && typeof data.token === 'string' && data.token) {
-        onLogin({
-          token: data.token,
-          username: typeof data.username === 'string' && data.username ? data.username : username.trim().toLowerCase(),
-          role: (data.role === 'admin' ? 'admin' : 'viewer') as UserRole,
-          ...(typeof data.expires_at === 'number' ? { expiresAt: data.expires_at } : {}),
-        })
-      } else if (res.ok && data.authenticated) {
-        // Never start a session without a signed token from the backend.
-        setError('Login did not return a session token. Try again.')
-      } else if (res.status === 429) {
-        setError('Too many attempts. Wait a minute and try again.')
-      } else {
-        setError(typeof data.detail === 'string' ? data.detail : 'Invalid username or password')
-      }
-    } catch {
+    const result = await apiJson<LoginResponse>('/api/auth/login', {
+      method: 'POST',
+      body: { username: username.trim().toLowerCase(), password },
+    })
+    setLoading(false)
+    const data = result.body as LoginResponse | null
+    if (result.status === 0) {
       setError('Cannot reach the backend. Check that it is running.')
-    } finally {
-      setLoading(false)
+    } else if (result.ok && data?.authenticated && typeof data.token === 'string' && data.token) {
+      onLogin({
+        token: data.token,
+        username: typeof data.username === 'string' && data.username ? data.username : username.trim().toLowerCase(),
+        role: (data.role === 'admin' ? 'admin' : 'viewer') as UserRole,
+        ...(typeof data.expires_at === 'number' ? { expiresAt: data.expires_at } : {}),
+      })
+    } else if (result.ok && data?.authenticated) {
+      // Never start a session without a signed token from the backend.
+      setError('Login did not return a session token. Try again.')
+    } else if (result.status === 429) {
+      setError('Too many attempts. Wait a minute and try again.')
+    } else {
+      setError(typeof data?.detail === 'string' ? data.detail : 'Invalid username or password')
     }
   }, [username, password, onLogin])
 
@@ -183,7 +187,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           <div className="login-brand">
             <img src="/logo.svg" alt="" className="login-brand-logo" />
             <div>
-              <h1>CNI Command Center</h1>
+              <h1>Pharos</h1>
               <span>Calico Diagnostics</span>
             </div>
           </div>

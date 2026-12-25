@@ -1,5 +1,6 @@
 import { useState, useRef, useMemo, useCallback } from 'react'
 import { useDashboard } from '../context/DashboardContext'
+import { apiJson } from '../api'
 import { Icon } from './Icon'
 
 interface LogEntry {
@@ -13,8 +14,6 @@ interface PortOption {
   value: number
   label: string
 }
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 export function DiagnosticsPanel() {
   const { pods, cniTopology } = useDashboard()
@@ -164,19 +163,18 @@ export function DiagnosticsPanel() {
 
       addLog('command', `POST /api/cni/diagnostics/connectivity?${params.toString()}`)
 
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      }
+      const result = await apiJson<{
+        reachable?: boolean
+        latency_ms?: number
+        dns_result?: string
+        log_preview?: string
+        note?: string
+      }>(`/api/cni/diagnostics/connectivity?${params.toString()}`, { method: 'POST' })
 
-      const response = await fetch(`${API_BASE_URL}/api/cni/diagnostics/connectivity?${params.toString()}`, {
-        method: 'POST',
-        headers,
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        addLog('info', `Response status: ${data.status}`)
-        const d = data.data
+      if (result.ok) {
+        const data = result.body
+        addLog('info', `Response status: ${data?.status}`)
+        const d = data?.data
         if (d?.reachable === true) {
           const targetDisplay = targetType === 'pod' ? `${targetNs}/${targetPod}:${targetPort}` : `${targetNs}/${targetService}:${targetPort}`
           addLog('success', `✓ ${sourceNs}/${sourcePod} → ${targetDisplay} REACHABLE (${d.latency_ms || '?'}ms)`)
@@ -195,7 +193,7 @@ export function DiagnosticsPanel() {
           addLog('command', preview)
         }
       } else {
-        addLog('error', `HTTP ${response.status}: ${response.statusText}`)
+        addLog('error', result.status ? `HTTP ${result.status}: ${result.error}` : `Network error: ${result.error}`)
       }
     } catch (err) {
       addLog('error', `Network error: ${err instanceof Error ? err.message : 'Unknown'}`)

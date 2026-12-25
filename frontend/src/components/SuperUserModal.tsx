@@ -1,7 +1,15 @@
 import { useState, useCallback } from 'react'
+import { apiJson } from '../api'
 import { Icon } from './Icon'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+interface AuthResult {
+  authenticated?: boolean
+  token?: string
+  expires_at?: number
+  message?: string
+  detail?: string
+  error?: string
+}
 
 interface SuperUserModalProps {
   /** Called with the session token and expiry (Unix seconds) if authentication succeeds */
@@ -20,33 +28,27 @@ export function SuperUserModal({ onAuthenticated, onCancel }: SuperUserModalProp
     if (!password.trim()) return
     setLoading(true)
     setError(null)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/config/auth`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      })
-      // Bad credentials come back as HTTP 401 ({detail: "Invalid password"});
-      // success is 200 with {authenticated: true, token: "..."}.
-      const data = await res.json().catch(() => ({}))
-      if (res.ok && data.authenticated && typeof data.token === 'string' && data.token) {
-        onAuthenticated(
-          data.token,
-          typeof data.expires_at === 'number' ? data.expires_at : undefined,
-        )
-      } else if (res.ok && data.authenticated) {
-        // Never elevate without a signed token from the backend.
-        setError('Unlock failed — no session token was returned.')
-      } else if (res.status === 429) {
-        // Rate-limited (5/min per IP) — don't conflate throttling with a wrong password.
-        setError('Too many attempts — wait a minute and try again')
-      } else {
-        setError(data.message || data.detail || data.error || 'Invalid password')
-      }
-    } catch {
+    const result = await apiJson<AuthResult>('/api/config/auth', {
+      method: 'POST',
+      body: { password },
+    })
+    setLoading(false)
+    const data = result.body as AuthResult | null
+    if (result.status === 0) {
       setError('Failed to connect to backend')
-    } finally {
-      setLoading(false)
+    } else if (result.ok && data?.authenticated && typeof data.token === 'string' && data.token) {
+      onAuthenticated(
+        data.token,
+        typeof data.expires_at === 'number' ? data.expires_at : undefined,
+      )
+    } else if (result.ok && data?.authenticated) {
+      // Never elevate without a signed token from the backend.
+      setError('Unlock failed — no session token was returned.')
+    } else if (result.status === 429) {
+      // Rate-limited (5/min per IP) — don't conflate throttling with a wrong password.
+      setError('Too many attempts — wait a minute and try again')
+    } else {
+      setError(data?.message || data?.detail || data?.error || 'Invalid password')
     }
   }, [password, onAuthenticated])
 

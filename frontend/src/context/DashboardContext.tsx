@@ -10,8 +10,8 @@ import type {
   RbacBinding, PrivilegedPod, PolicyMatrixData, UnsupportedSelectorInfo,
   AlertItem, AlertCounts, AlertsData,
 } from '../types'
+import { API_BASE_URL } from '../api'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 const REFRESH_MS = 30_000  // 30s background refresh for core data
 const STALE_MS = 30_000    // supplementary data refetched if older than this
 
@@ -601,7 +601,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `k8s-dashboard-export-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `pharos-export-${new Date().toISOString().slice(0, 10)}.json`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)

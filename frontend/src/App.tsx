@@ -11,8 +11,7 @@ import { ChatPanel } from './components/ChatPanel'
 import { applyTheme, getStoredTheme, saveTheme, type Theme } from './theme'
 import { LoginPage } from './LoginPage'
 import { clearSession, saveSession, useSession, getSessionSecondsRemaining, type Session } from './auth'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+import { apiJson } from './api'
 
 // ── Section definitions ───────────────────────────────────────
 interface SectionDef {
@@ -123,22 +122,17 @@ function AppContent({ session }: { session: Session }) {
   useEffect(() => {
     if (!session.token) { clearSession(); return }
     let cancelled = false
-    fetch(`${API_BASE_URL}/api/auth/me`, { headers: { 'X-Super-User-Token': session.token } })
-      .then(async res => {
-        if (cancelled) return
-        if (res.status === 401) { clearSession(); return }
-        if (!res.ok) return
-        const data = await res.json().catch(() => null)
-        const role = data?.data?.role
-        const username = data?.data?.username
-        if (!cancelled && (role === 'admin' || role === 'viewer')) {
-          const nextUsername = typeof username === 'string' && username ? username : session.username
-          if (role !== session.role || nextUsername !== session.username) {
-            saveSession({ ...session, role, username: nextUsername })
-          }
+    void apiJson<{ role?: string; username?: string }>('/api/auth/me', { auth: true }).then(result => {
+      if (cancelled || !result.ok) return
+      const role = result.body?.data?.role
+      const username = result.body?.data?.username
+      if (role === 'admin' || role === 'viewer') {
+        const nextUsername = typeof username === 'string' && username ? username : session.username
+        if (role !== session.role || nextUsername !== session.username) {
+          saveSession({ ...session, role, username: nextUsername })
         }
-      })
-      .catch(() => { /* backend offline: keep the session; role stays read-only */ })
+      }
+    })
     return () => { cancelled = true }
   }, [session])
 
@@ -216,7 +210,7 @@ function AppContent({ session }: { session: Session }) {
           <img src="/logo.svg" alt="" className="sidebar-logo" aria-hidden="true" />
           {!sidebarCollapsed && (
             <div className="sidebar-brand">
-              <h1>CNI Command Center</h1>
+              <h1>Pharos</h1>
               <span className="sidebar-subtitle">Calico Diagnostics</span>
             </div>
           )}

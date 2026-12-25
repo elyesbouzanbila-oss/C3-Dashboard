@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  apiErrorMessage,
-  clearSession,
-  extractError,
-  getAuthHeaders,
-  getSession,
-  handleAuthFailure,
-  saveSession,
-  useSession,
-} from '../auth'
+import { clearSession, getSession, saveSession, useSession } from '../auth'
+import { apiJson } from '../api'
 import type { ActiveSession } from '../types'
 import { Icon } from './Icon'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 const BUILTIN_USER = 'super-user'
 
 interface AccountPanelProps {
@@ -56,23 +47,16 @@ export function AccountPanel({ refreshSignal = 0 }: AccountPanelProps) {
       setSessionsLoaded(true)
       return
     }
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/sessions`, {
-        headers: getAuthHeaders(),
-      })
-      handleAuthFailure(res)
-      if (!res.ok) {
-        setSessionsError(await extractError(res))
-        return
-      }
-      const d = await res.json().catch(() => ({}))
+    const result = await apiJson<ActiveSession[]>('/api/auth/sessions', { auth: true })
+    if (!result.ok) {
+      setSessionsError(result.status === 0
+        ? 'Cannot reach the backend to load active sessions.'
+        : result.error)
+    } else {
       setSessionsError(null)
-      setSessions(Array.isArray(d.data) ? (d.data as ActiveSession[]) : [])
-    } catch {
-      setSessionsError('Cannot reach the backend to load active sessions.')
-    } finally {
-      setSessionsLoaded(true)
+      setSessions(Array.isArray(result.body?.data) ? result.body.data : [])
     }
+    setSessionsLoaded(true)
   }, [])
 
   useEffect(() => {
@@ -84,28 +68,24 @@ export function AccountPanel({ refreshSignal = 0 }: AccountPanelProps) {
     setSessionsError(null)
     setSessionsNotice(null)
     setRevokingId(target.id)
-    try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/auth/sessions/${encodeURIComponent(target.id)}`,
-        { method: 'DELETE', headers: getAuthHeaders() },
-      )
-      handleAuthFailure(res)
-      if (!res.ok) {
-        setSessionsError(await extractError(res))
-        return
-      }
-      if (target.current) {
-        // Revoking the session this tab is using signs it out immediately.
-        clearSession()
-        return
-      }
-      setSessionsNotice(`Session for "${target.username}" revoked.`)
-      await loadSessions()
-    } catch {
-      setSessionsError('Cannot reach the backend to revoke the session.')
-    } finally {
-      setRevokingId(null)
+    const result = await apiJson(
+      `/api/auth/sessions/${encodeURIComponent(target.id)}`,
+      { method: 'DELETE', auth: true },
+    )
+    setRevokingId(null)
+    if (!result.ok) {
+      setSessionsError(result.status === 0
+        ? 'Cannot reach the backend to revoke the session.'
+        : result.error)
+      return
     }
+    if (target.current) {
+      // Revoking the session this tab is using signs it out immediately.
+      clearSession()
+      return
+    }
+    setSessionsNotice(`Session for "${target.username}" revoked.`)
+    await loadSessions()
   }, [loadSessions])
 
   // ── Change own password ──────────────────────────────────────
@@ -137,46 +117,43 @@ export function AccountPanel({ refreshSignal = 0 }: AccountPanelProps) {
       return
     }
     setPasswordBusy(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      })
-      handleAuthFailure(res)
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setPasswordError(apiErrorMessage(body, res.status))
-        return
-      }
-      const data = body.data || {}
-      const existing = getSession()
-      if (typeof data.token === 'string' && data.token) {
-        const nextRole = data.role === 'admin' || data.role === 'viewer'
-          ? data.role
-          : (existing?.role || 'viewer')
-        saveSession({
-          token: data.token,
-          username: typeof data.username === 'string' && data.username
-            ? data.username
-            : (existing?.username || session?.username || ''),
-          role: nextRole,
-          ...(typeof data.expires_at === 'number' ? { expiresAt: data.expires_at } : {}),
-        })
-      }
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-      setPasswordNotice('Password changed. Other sessions were signed out and a fresh 15-minute session was issued.')
-      await loadSessions()
-    } catch {
-      setPasswordError('Cannot reach the backend to change the password.')
-    } finally {
-      setPasswordBusy(false)
+    const result = await apiJson<{
+      username?: string
+      role?: 'admin' | 'viewer'
+      token?: string
+      expires_at?: number
+    }>('/api/auth/change-password', {
+      method: 'POST',
+      body: { current_password: currentPassword, new_password: newPassword },
+      auth: true,
+    })
+    setPasswordBusy(false)
+    if (!result.ok) {
+      setPasswordError(result.status === 0
+        ? 'Cannot reach the backend to change the password.'
+        : result.error)
+      return
     }
+    const data = result.body?.data || {}
+    const existing = getSession()
+    if (typeof data.token === 'string' && data.token) {
+      const nextRole = data.role === 'admin' || data.role === 'viewer'
+        ? data.role
+        : (existing?.role || 'viewer')
+      saveSession({
+        token: data.token,
+        username: typeof data.username === 'string' && data.username
+          ? data.username
+          : (existing?.username || session?.username || ''),
+        role: nextRole,
+        ...(typeof data.expires_at === 'number' ? { expiresAt: data.expires_at } : {}),
+      })
+    }
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setPasswordNotice('Password changed. Other sessions were signed out and a fresh 15-minute session was issued.')
+    await loadSessions()
   }, [currentPassword, newPassword, confirmPassword, loadSessions, session])
 
   return (
