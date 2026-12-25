@@ -179,29 +179,35 @@ async def apply_calico_policy(api_client, policy: Dict[str, Any]) -> Dict[str, A
         resource_version = (existing.get("metadata") or {}).get("resourceVersion")
         if resource_version:
             body["metadata"]["resourceVersion"] = resource_version
-        if is_global:
-            result = await custom_api.replace_cluster_custom_object(
-                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
-                name=name, body=body,
-            )
-        else:
-            result = await custom_api.replace_namespaced_custom_object(
-                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
-                namespace=namespace, name=name, body=body,
-            )
-        logger.info(f"Replaced Calico policy {('' if is_global else namespace + '/')}{name}")
-        return result
 
-    if is_global:
-        result = await custom_api.create_cluster_custom_object(
-            group=CALICO_GROUP, version=CALICO_VERSION, plural=plural, body=body
-        )
-    else:
-        result = await custom_api.create_namespaced_custom_object(
+    async def _write(*, dry_run: bool) -> Dict[str, Any]:
+        kwargs = {"dry_run": "All"} if dry_run else {}
+        if existing is not None:
+            if is_global:
+                return await custom_api.replace_cluster_custom_object(
+                    group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+                    name=name, body=body, **kwargs,
+                )
+            return await custom_api.replace_namespaced_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+                namespace=namespace, name=name, body=body, **kwargs,
+            )
+        if is_global:
+            return await custom_api.create_cluster_custom_object(
+                group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
+                body=body, **kwargs,
+            )
+        return await custom_api.create_namespaced_custom_object(
             group=CALICO_GROUP, version=CALICO_VERSION, plural=plural,
-            namespace=namespace, body=body,
+            namespace=namespace, body=body, **kwargs,
         )
-    logger.info(f"Created Calico policy {('' if is_global else namespace + '/')}{name}")
+
+    # Server-side dry-run first: RBAC, admission and validation errors surface
+    # before anything is persisted.
+    await _write(dry_run=True)
+    result = await _write(dry_run=False)
+    action = "Replaced" if existing is not None else "Created"
+    logger.info(f"{action} Calico policy {('' if is_global else namespace + '/')}{name}")
     return result
 
 

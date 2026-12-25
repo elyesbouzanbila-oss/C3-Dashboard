@@ -111,7 +111,7 @@ async def _audit_target(request: Request) -> str:
     try:
         body = await request.json()
         if isinstance(body, dict):
-            name = body.get("name") or body.get("image") or ""
+            name = body.get("name") or body.get("image") or body.get("id") or ""
             if not name and isinstance(body.get("names"), list):
                 name = ", ".join(str(n) for n in body["names"][:5])
             if not name and body.get("all") is True:
