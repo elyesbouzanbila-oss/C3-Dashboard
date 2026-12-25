@@ -511,3 +511,30 @@ class TestComputePolicyCoverage:
 
         mon = next(r for r in result if r["pod_name"] == "mon-pod")
         assert mon["selecting_policies"] == ["global-deny"]  # only the global one
+
+    def test_namespace_selector_scopes_global_policy(self):
+        """A GlobalNetworkPolicy namespaceSelector only covers matching namespaces."""
+        pods = [
+            {"name": "prod-pod", "namespace": "production", "labels": {"app": "nginx"}},
+            {"name": "dev-pod", "namespace": "dev", "labels": {"app": "nginx"}},
+        ]
+        policies = [
+            {"name": "prod-only", "namespace": None, "type": "GlobalNetworkPolicy",
+             "selector": "all()",
+             "namespace_selector": "projectcalico.org/name == 'production'"},
+            {"name": "platform-only", "namespace": None, "type": "GlobalNetworkPolicy",
+             "selector": "all()", "namespace_selector": "team == 'platform'"},
+        ]
+        result = compute_policy_coverage(pods, policies, {"dev": {"team": "platform"}})
+        prod = next(r for r in result if r["pod_name"] == "prod-pod")
+        dev = next(r for r in result if r["pod_name"] == "dev-pod")
+        assert prod["selecting_policies"] == ["prod-only"]
+        assert dev["selecting_policies"] == ["platform-only"]
+
+    def test_unsupported_namespace_selector_does_not_select(self):
+        result = compute_policy_coverage(
+            [{"name": "pod", "namespace": "dev", "labels": {"app": "web"}}],
+            [{"name": "broken", "namespace": None, "type": "GlobalNetworkPolicy",
+              "selector": "all()", "namespace_selector": "team in {bad"}],
+        )
+        assert result[0]["exposed"] is True

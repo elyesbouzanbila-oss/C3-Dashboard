@@ -463,6 +463,7 @@ async def get_cni_policies(api_client) -> List[Dict[str, Any]]:
             "policy_type": spec.get("types", []),
             "selector": spec.get("selector"),
             "order": spec.get("order"),
+            "namespace_selector": spec.get("namespaceSelector"),
             "rules_count": _count_policy_rules(spec),
             "rule_actions": _extract_rule_actions(spec),
         })

@@ -1,7 +1,7 @@
-"""Shared utility functions for CNI Command Center services."""
+"""Shared utility functions for Pharos services."""
 
 import re
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def label_selector_matches(pod_labels: Dict[str, str], selector: Dict[str, str]) -> bool:
@@ -362,15 +362,55 @@ def calico_selector_matches(pod_labels: Dict[str, str], selector: str) -> bool:
         return False
 
 
-def compute_policy_coverage(pods: list, policies: list) -> list:
+def namespace_labels_for(
+    namespace_labels: Optional[Dict[str, Dict[str, str]]], namespace: str
+) -> Dict[str, str]:
+    """Labels of a namespace, always including ``projectcalico.org/name``."""
+    labels = dict((namespace_labels or {}).get(namespace) or {})
+    labels.setdefault("projectcalico.org/name", namespace)
+    return labels
+
+
+def policy_selects_pod(
+    policy: Dict[str, Any],
+    pod: Dict[str, Any],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
+) -> bool:
+    """True when the policy's selector and scope cover the pod.
+
+    NetworkPolicy only applies inside its own namespace. GlobalNetworkPolicy
+    may restrict its scope with ``namespace_selector`` (evaluated against the
+    namespace labels plus the ``projectcalico.org/name`` pseudo label).
+    An empty selector means all pods in scope.
+    """
+    ptype = policy.get("type")
+    if ptype == "NetworkPolicy":
+        if policy.get("namespace") != pod.get("namespace"):
+            return False
+    elif policy.get("namespace_selector"):
+        namespace = pod.get("namespace", "") or ""
+        labels = namespace_labels_for(namespace_labels, namespace)
+        if not calico_selector_matches(labels, policy["namespace_selector"]):
+            return False
+    return calico_selector_matches(pod.get("labels") or {}, policy.get("selector") or "")
+
+
+def compute_policy_coverage(
+    pods: list,
+    policies: list,
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
+) -> list:
     """Compute per-pod policy coverage.
 
     For each pod, determine which policies select it and whether it is
-    exposed (no policies select it).
+    exposed (no policies select it). Uses the same selection rules as the
+    simulator, verdict and findings (including GNP ``namespaceSelector``).
 
     Args:
         pods: List of dicts with keys ``name``, ``namespace``, ``labels``
-        policies: List of dicts with keys ``name``, ``namespace``, ``type``, ``selector``
+        policies: List of dicts with keys ``name``, ``namespace``, ``type``,
+            ``selector`` and optional ``namespace_selector``
+        namespace_labels: Optional namespace -> labels map for namespaceSelector.
 
     Returns:
         List of dicts with keys ``pod_name``, ``namespace``, ``labels``,
@@ -380,15 +420,11 @@ def compute_policy_coverage(pods: list, policies: list) -> list:
     for pod in pods:
         pod_labels = pod.get("labels", {}) or {}
         pod_ns = pod.get("namespace", "")
-        selecting = []
-        for policy in policies:
-            # An empty Calico selector means all() — it selects every pod in scope.
-            if not calico_selector_matches(pod_labels, policy.get("selector", "")):
-                continue
-            # Namespace-scoping: NetworkPolicy only applies to pods in the same namespace
-            if policy.get("type") == "NetworkPolicy" and policy.get("namespace") != pod_ns:
-                continue
-            selecting.append(policy["name"])
+        selecting = [
+            policy["name"]
+            for policy in policies
+            if policy_selects_pod(policy, pod, namespace_labels)
+        ]
         coverage.append({
             "pod_name": pod["name"],
             "namespace": pod_ns,

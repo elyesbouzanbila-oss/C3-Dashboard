@@ -63,6 +63,12 @@ class TestExposedPods:
         report = compute_findings(pods, policies)
         assert by_category(report, "exposed-pod") == []
 
+    def test_exposed_pod_check_honors_grouped_global_policy(self):
+        pods = [pod("web-1", namespace="dev", labels={"app": "web"})]
+        policies = [gnp(selector="all()", namespace_selector="projectcalico.org/name == 'prod'")]
+        report = compute_findings(pods, policies)
+        assert len(by_category(report, "exposed-pod")) == 1
+
 
 class TestDefaultDeny:
     def test_namespace_without_default_deny_is_flagged(self):
@@ -109,6 +115,21 @@ class TestDefaultDeny:
         policies = [gnp(selector="app == 'web'")]
         report = compute_findings(pods, policies)
         assert len(by_category(report, "no-default-deny")) == 1
+
+    def test_grouped_global_default_deny_only_covers_matching_namespace(self):
+        pods = [pod("web-1", namespace="dev"), pod("api-1", namespace="prod")]
+        policies = [gnp(namespace_selector="projectcalico.org/name == 'dev'")]
+        report = compute_findings(pods, policies)
+        assert [f["namespace"] for f in by_category(report, "no-default-deny")] == ["prod"]
+
+    def test_grouped_global_default_deny_uses_namespace_labels(self):
+        pods = [pod("web-1", namespace="dev"), pod("api-1", namespace="prod")]
+        policies = [gnp(namespace_selector="team == 'platform'")]
+        report = compute_findings(
+            pods, policies,
+            namespace_labels={"dev": {"team": "platform"}, "prod": {"team": "apps"}},
+        )
+        assert [f["namespace"] for f in by_category(report, "no-default-deny")] == ["prod"]
 
 
 class TestBgpPeers:

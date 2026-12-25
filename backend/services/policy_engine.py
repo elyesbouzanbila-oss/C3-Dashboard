@@ -11,20 +11,9 @@ in isolation. Selector evaluation reuses ``calico_selector_matches`` and the
 namespace-scoping rules from ``services.utils``.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from services.utils import calico_selector_matches
-
-
-def _policy_selects_pod(policy: Dict[str, Any], pod: Dict[str, Any]) -> bool:
-    """True when a policy's selector matches a pod (with namespace scoping)."""
-    # An empty Calico selector means all() — it selects every pod in scope.
-    if not calico_selector_matches(pod.get("labels", {}) or {}, policy.get("selector", "")):
-        return False
-    # A namespaced NetworkPolicy only applies to pods in its own namespace
-    if policy.get("type") == "NetworkPolicy" and policy.get("namespace") != pod.get("namespace"):
-        return False
-    return True
+from services.utils import calico_selector_matches, policy_selects_pod
 
 
 def _rule_action(rule: Dict[str, Any]) -> str:
@@ -61,6 +50,7 @@ def _rule_peer_selector(rule: Dict[str, Any], direction: str) -> str:
 def compute_workload_endpoints(
     pods: List[Dict[str, Any]],
     policies: List[Dict[str, Any]],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
     """Compute per-pod Calico endpoint state.
 
@@ -80,7 +70,7 @@ def compute_workload_endpoints(
     """
     endpoints = []
     for pod in pods:
-        selecting = [p for p in policies if _policy_selects_pod(p, pod)]
+        selecting = [p for p in policies if policy_selects_pod(p, pod, namespace_labels)]
 
         digest: Dict[str, Dict[str, Any]] = {
             "ingress": {"allow": 0, "deny": 0, "log": 0, "pass": 0, "ports": []},
@@ -127,6 +117,7 @@ def compute_workload_endpoints(
 def compute_policy_impact(
     policies: List[Dict[str, Any]],
     pods: List[Dict[str, Any]],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
     """Compute per-policy impact.
 
@@ -149,7 +140,7 @@ def compute_policy_impact(
     """
     impacts = []
     for policy in policies:
-        selected = [pod for pod in pods if _policy_selects_pod(policy, pod)]
+        selected = [pod for pod in pods if policy_selects_pod(policy, pod, namespace_labels)]
 
         rules = []
         for direction in ("ingress", "egress"):

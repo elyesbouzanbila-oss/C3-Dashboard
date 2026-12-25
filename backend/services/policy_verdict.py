@@ -25,7 +25,7 @@ import ipaddress
 from typing import Any, Dict, List, Optional, Tuple
 
 from services.policy_simulator import policy_label
-from services.utils import calico_selector_matches, selector_is_supported
+from services.utils import calico_selector_matches, namespace_labels_for, policy_selects_pod, selector_is_supported
 
 _PROTOCOL_NUMBERS = {
     "1": "ICMP",
@@ -77,33 +77,6 @@ def _policy_sort_key(policy: Dict[str, Any]) -> Tuple[int, float, str]:
         return (1, 0.0, name)
 
 
-def _namespace_labels_for(namespace_labels: Optional[Dict[str, Dict[str, str]]], namespace: str) -> Dict[str, str]:
-    labels = dict((namespace_labels or {}).get(namespace) or {})
-    # Calico exposes the namespace name as projectcalico.org/name.
-    labels.setdefault("projectcalico.org/name", namespace)
-    return labels
-
-
-def _namespace_selector_matches(
-    policy: Dict[str, Any],
-    namespace: str,
-    namespace_labels: Optional[Dict[str, Dict[str, str]]],
-    warnings: List[str],
-    seen_warnings: set,
-) -> bool:
-    selector = policy.get("namespace_selector")
-    if not selector:
-        return True
-    if not selector_is_supported(selector):
-        _warn(
-            warnings,
-            seen_warnings,
-            f"Policy '{policy_label(policy)}' uses a namespace selector this tool cannot evaluate: {selector}",
-        )
-        return False
-    return calico_selector_matches(_namespace_labels_for(namespace_labels, namespace), selector)
-
-
 def _warn(warnings: List[str], seen: set, message: str) -> None:
     if message not in seen:
         seen.add(message)
@@ -134,17 +107,34 @@ def _policy_selects_pod(
     warnings: List[str],
     seen: set,
 ) -> bool:
-    """True when the policy's selector (and scope) covers the pod."""
+    """True when the policy's selector (and scope) covers the pod.
+
+    Uses the shared selection rules; unsupported selectors produce a warning
+    and count as not matching, like the rest of this engine.
+    """
     ptype = policy.get("type")
     # Namespaced NetworkPolicy only applies to pods in its own namespace.
     if ptype == "NetworkPolicy" and policy.get("namespace") != pod.get("namespace"):
         return False
     # GlobalNetworkPolicy may restrict its own scope with namespaceSelector.
     if ptype != "NetworkPolicy" and policy.get("namespace_selector"):
-        if not _namespace_selector_matches(policy, pod.get("namespace", ""), namespace_labels, warnings, seen):
+        ns_selector = policy["namespace_selector"]
+        if not selector_is_supported(ns_selector):
+            _warn(
+                warnings,
+                seen,
+                f"Policy '{policy_label(policy)}' uses a namespace selector this tool cannot evaluate: {ns_selector}",
+            )
             return False
     selector = policy.get("selector") or ""
-    return _selector_matches_pod(policy, selector, pod, warnings, seen)
+    if selector.strip() and not selector_is_supported(selector):
+        _warn(
+            warnings,
+            seen,
+            f"Policy '{policy_label(policy)}' uses selector syntax this tool cannot evaluate: {selector}",
+        )
+        return False
+    return policy_selects_pod(policy, pod, namespace_labels)
 
 
 def _policy_handles_direction(policy: Dict[str, Any], direction: str) -> bool:
@@ -266,7 +256,7 @@ def _peer_matches(
                     sel_ok = _selector_matches_pod(policy, selector, peer_pod, warnings, seen)
                 ns_ok = True
                 if has_ns_selector:
-                    ns_labels = _namespace_labels_for(namespace_labels, peer_pod.get("namespace", ""))
+                    ns_labels = namespace_labels_for(namespace_labels, peer_pod.get("namespace", ""))
                     if selector_is_supported(ns_selector):
                         ns_ok = calico_selector_matches(ns_labels, ns_selector)
                     else:
