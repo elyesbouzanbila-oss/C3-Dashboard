@@ -1,4 +1,4 @@
-"""Structured logging for CNI Command Center.
+"""Structured logging for Pharos.
 
 Replaces bare print() calls with stdlib logging throughout the backend.
 Configure with LOG_LEVEL env var (default: INFO).

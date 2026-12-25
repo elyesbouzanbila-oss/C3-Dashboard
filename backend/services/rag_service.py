@@ -1,6 +1,6 @@
 '''Small grounded knowledge retrieval for the AI chat.
 
-A tiny in-memory knowledge store of CNI Command Center facts, each tagged
+A tiny in-memory knowledge store of Pharos facts, each tagged
 with keywords and a source location. On a query it returns the most relevant
 chunks verbatim so the model can cite the codebase instead of recalling from
 training memory.

@@ -153,7 +153,7 @@ apply_users_cluster() {
 # ── Demo mode: Docker Compose on your machine, no cluster ─────────
 if [ "$DEMO_MODE" -eq 1 ]; then
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  C3 Dashboard — local demo (Docker Compose)"
+    echo "  Pharos — local demo (Docker Compose)"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     command -v docker >/dev/null 2>&1 || die "Docker is not installed or not in PATH."
     docker compose version >/dev/null 2>&1 || die "Docker Compose is not available (try: docker compose version)."
@@ -201,7 +201,7 @@ fi
 
 # ── Cluster mode ───────────────────────────────────────────────────
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  C3 Dashboard setup"
+echo "  Pharos setup"
 echo "  Namespace : ${NAMESPACE}"
 echo "  Hostname  : ${HOSTNAME}"
 echo "  Context   : $(kubectl config current-context 2>/dev/null || echo '(none)')${DRY_RUN:+ [dry-run]}"

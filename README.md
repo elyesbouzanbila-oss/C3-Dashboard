@@ -1,5 +1,6 @@
 <div align="center">
 
+<h1>Pharos</h1>
 
 **Your Calico cluster, finally answering questions.**
 
@@ -45,7 +46,7 @@ A purpose-built Kubernetes dashboard for Calico CNI diagnostics: policies, IPAM,
 
 Calico exposes a huge amount of data (CRDs, Felix metrics, IPAM blocks, BGP sessions, policy selectors), but the day-to-day tooling is mostly `kubectl get` and guesswork.
 
-CNI Command Center turns that into a dashboard that answers the questions you actually ask during an incident:
+Pharos turns that into a dashboard that answers the questions you actually ask during an incident:
 
 | The question | Where the answer lives |
 |:--|:--|

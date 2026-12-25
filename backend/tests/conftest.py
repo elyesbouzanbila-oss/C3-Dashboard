@@ -1,5 +1,5 @@
 """
-Pytest configuration and shared fixtures for CNI Command Center tests.
+Pytest configuration and shared fixtures for Pharos tests.
 
 Provides reusable fixtures to avoid duplicating mock setup across
 async service tests, router tests, and unit tests.

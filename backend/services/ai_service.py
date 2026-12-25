@@ -205,7 +205,7 @@ MAX_TOOL_RESULT_CHARS = 60_000
 MAX_PODS = 100
 
 # ── System prompt: tells the AI how to use tools ────────────────
-SYSTEM_PROMPT = """You are an AI assistant for the CNI Command Center, a Kubernetes cluster \
+SYSTEM_PROMPT = """You are an AI assistant for Pharos, a Kubernetes cluster \
 monitoring and diagnostics dashboard.
 
 You can fetch live cluster data on demand using the following read-only tools:
@@ -239,7 +239,7 @@ cluster data could not be fetched and suggest what to check manually.
 provide context about severity and recommended remediation when possible."""
 
 
-SYSTEM_PROMPT_NO_TOOLS = """You are an AI assistant for the CNI Command Center, a Kubernetes cluster \
+SYSTEM_PROMPT_NO_TOOLS = """You are an AI assistant for Pharos, a Kubernetes cluster \
 monitoring and diagnostics dashboard.
 
 You do not currently have live cluster data access. Answer general questions \

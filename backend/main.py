@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
     # ── Shutdown (nothing to clean up yet) ──────────────────────
 
 
-app = FastAPI(title="K8s Dashboard API", lifespan=lifespan)
+app = FastAPI(title="Pharos API", lifespan=lifespan)
 
 # Register rate-limit exception handler
 app.state.limiter = limiter
@@ -111,7 +111,7 @@ app.add_middleware(
 @app.get("/")
 def read_root():
     logger.info("Health check")
-    return {"status": "ok", "message": "K8s Dashboard API is running"}
+    return {"status": "ok", "message": "Pharos API is running"}
 
 
 # ── Kubernetes probe endpoints ─────────────────────────────────
