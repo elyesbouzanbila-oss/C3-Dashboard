@@ -4,6 +4,7 @@ from services.policy_simulator import (
     normalize_policy,
     policy_identity,
     simulate_policy_change,
+    simulate_policy_removal,
     validate_policy_draft,
 )
 
@@ -171,3 +172,49 @@ class TestSimulation:
         assert result["policy"]["name"] == "x"
         assert result["policy"]["selector"] == "all()"
         assert result["policy"]["type"] == "GlobalNetworkPolicy"
+
+    def test_new_policy_has_empty_diff(self):
+        result = simulate_policy_change(make_pods(), make_policies(), draft())
+        assert result["diff"] == []
+
+    def test_replacing_policy_reports_diff(self):
+        result = simulate_policy_change(
+            make_pods(), make_policies(),
+            draft(
+                name="allow-api", type="NetworkPolicy", namespace="production",
+                selector="app == 'api-server'", policy_type=["Ingress"],
+                ingress=[{"action": "Allow", "source": {"selector": "app == 'web'"}}],
+            ),
+        )
+        assert result["replaces_existing"] is True
+        assert not any(c["field"] == "selector" for c in result["diff"])
+        ingress_change = next(c for c in result["diff"] if c["field"] == "ingress")
+        assert ingress_change["added"][0]["rule"]["action"] == "Allow"
+        assert ingress_change["removed"] == []
+        assert ingress_change["modified"] == []
+
+
+class TestRemovalSimulation:
+    def test_removal_exposes_previously_covered_pods(self):
+        result = simulate_policy_removal(
+            make_pods(), make_policies(),
+            {"name": "allow-api", "type": "NetworkPolicy", "namespace": "production"},
+        )
+        assert result["removed"] is True
+        assert result["removed_policy"]["name"] == "allow-api"
+        assert [p["pod_name"] for p in result["newly_exposed"]] == ["api-1"]
+        assert result["newly_exposed_count"] == 1
+        assert result["exposed_before"] == 2
+        assert result["exposed_after"] == 3
+        assert result["changes"][0]["change"] == "became_exposed"
+        assert result["namespace_summary"][0]["exposed_after"] == 3
+
+    def test_removal_of_missing_policy_changes_nothing(self):
+        result = simulate_policy_removal(
+            make_pods(), make_policies(),
+            {"name": "missing", "type": "GlobalNetworkPolicy"},
+        )
+        assert result["removed"] is False
+        assert result["removed_policy"] is None
+        assert result["changes"] == []
+        assert result["exposed_after"] == result["exposed_before"] == 2

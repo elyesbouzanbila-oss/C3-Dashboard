@@ -9,11 +9,14 @@ The simulator reuses the same Calico selector engine as Policy Coverage, plus
 GlobalNetworkPolicy ``namespaceSelector`` scoping.
 """
 
+import json
+from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
-from services.utils import calico_selector_matches, find_unsupported_selectors, selector_is_supported
+from services.utils import find_unsupported_selectors, policy_selects_pod, selector_is_supported
 
 _RULE_ACTIONS = ("Allow", "Deny", "Log", "Pass")
+_SCALAR_FIELDS = ("selector", "order", "policy_type", "tier", "namespace_selector")
 
 
 def _normalize_rules(rules: Any) -> List[Dict[str, Any]]:
@@ -128,51 +131,78 @@ def validate_policy_draft(draft: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def _policy_selects_pod(
-    policy: Dict[str, Any],
-    pod: Dict[str, Any],
-    namespace_labels: Optional[Dict[str, Dict[str, str]]],
-) -> bool:
-    ptype = policy.get("type")
-    if ptype == "NetworkPolicy" and policy.get("namespace") != pod.get("namespace"):
-        return False
-    if ptype != "NetworkPolicy" and policy.get("namespace_selector"):
-        namespace = pod.get("namespace", "")
-        labels = dict((namespace_labels or {}).get(namespace) or {})
-        labels.setdefault("projectcalico.org/name", namespace)
-        if not calico_selector_matches(labels, policy["namespace_selector"]):
-            return False
-    return calico_selector_matches(pod.get("labels") or {}, policy.get("selector") or "")
+def _diff_rules(before: List[Dict[str, Any]], after: List[Dict[str, Any]]) -> Tuple[list, list, list]:
+    """Diff two rule lists. Returns (added, removed, modified)."""
+    a = [json.dumps(rule, sort_keys=True, default=str) for rule in before]
+    b = [json.dumps(rule, sort_keys=True, default=str) for rule in after]
+    matcher = SequenceMatcher(None, a, b, autojunk=False)
+    added: list = []
+    removed: list = []
+    modified: list = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag == "insert":
+            for j in range(j1, j2):
+                added.append({"index": j, "rule": after[j]})
+        elif tag == "delete":
+            for i in range(i1, i2):
+                removed.append({"index": i, "rule": before[i]})
+        else:  # replace
+            paired = min(i2 - i1, j2 - j1)
+            for k in range(paired):
+                modified.append({
+                    "index": j1 + k,
+                    "before": before[i1 + k],
+                    "after": after[j1 + k],
+                })
+            for i in range(i1 + paired, i2):
+                removed.append({"index": i, "rule": before[i]})
+            for j in range(j1 + paired, j2):
+                added.append({"index": j, "rule": after[j]})
+    return added, removed, modified
 
 
-def simulate_policy_change(
-    pods: List[Dict[str, Any]],
-    policies: List[Dict[str, Any]],
-    draft: Dict[str, Any],
-    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
-) -> Dict[str, Any]:
-    """Simulate adding or replacing a policy and report the coverage delta.
+def diff_policies(before: Dict[str, Any], after: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Field-level and per-direction rule diff between two normalized policies.
 
-    Args:
-        pods: dicts with ``name``, ``namespace``, ``labels``.
-        policies: current detailed policy dicts (``get_cni_policies_detailed``).
-        draft: draft policy dict (validated by :func:`validate_policy_draft`).
-        namespace_labels: optional namespace -> labels map for namespaceSelector.
-
-    Returns:
-        Dict with the draft policy summary, the pods it selects, the coverage
-        change (newly covered / newly exposed / per-pod changes), before/after
-        exposed counts, per-namespace summary and warnings.
+    Each entry is either a scalar change ``{field, before, after}`` or a rule
+    change ``{field, direction, added, removed, modified}``.
     """
-    draft_policy = normalize_policy(draft)
-    current = [normalize_policy(p) for p in policies if isinstance(p, dict)]
+    changes: List[Dict[str, Any]] = []
+    for field in _SCALAR_FIELDS:
+        if before.get(field) != after.get(field):
+            changes.append({"field": field, "before": before.get(field), "after": after.get(field)})
+    for direction in ("ingress", "egress"):
+        added, removed, modified = _diff_rules(before.get(direction) or [], after.get(direction) or [])
+        if added or removed or modified:
+            changes.append({
+                "field": direction,
+                "direction": direction.capitalize(),
+                "added": added,
+                "removed": removed,
+                "modified": modified,
+            })
+    return changes
 
-    identities = {policy_identity(p) for p in current}
-    replaces_existing = policy_identity(draft_policy) in identities
 
-    after_policies = [p for p in current if policy_identity(p) != policy_identity(draft_policy)]
-    after_policies.append(draft_policy)
+def _warnings_for_unsupported(policies: List[Dict[str, Any]]) -> List[str]:
+    return [
+        f"Policy '{unsupported['policy_name']}' uses selector syntax this tool cannot "
+        "evaluate and is left out of the selection for that policy: "
+        f"{unsupported['selector']}"
+        for unsupported in find_unsupported_selectors(policies)
+    ]
 
+
+def _compute_coverage_delta(
+    pods: List[Dict[str, Any]],
+    before_policies: List[Dict[str, Any]],
+    after_policies: List[Dict[str, Any]],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]],
+    focus_policy: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Compare policy selection before and after a change."""
     def _selection_map(policy_list: List[Dict[str, Any]]) -> Dict[Tuple[str, str], List[str]]:
         result: Dict[Tuple[str, str], List[str]] = {}
         for pod in pods:
@@ -180,11 +210,11 @@ def simulate_policy_change(
             result[key] = [
                 policy_label(p)
                 for p in policy_list
-                if _policy_selects_pod(p, pod, namespace_labels)
+                if policy_selects_pod(p, pod, namespace_labels)
             ]
         return result
 
-    before = _selection_map(current)
+    before = _selection_map(before_policies)
     after = _selection_map(after_policies)
 
     selected_pods: List[Dict[str, str]] = []
@@ -201,12 +231,12 @@ def simulate_policy_change(
         key = (namespace, name)
         ref = {"namespace": namespace, "pod_name": name}
 
-        if _policy_selects_pod(draft_policy, pod, namespace_labels):
+        if focus_policy is not None and policy_selects_pod(focus_policy, pod, namespace_labels):
             selected_pods.append(ref)
 
-        before_policies = before.get(key, [])
+        before_policies_for_pod = before.get(key, [])
         after_policies_for_pod = after.get(key, [])
-        before_exposed = len(before_policies) == 0
+        before_exposed = len(before_policies_for_pod) == 0
         after_exposed = len(after_policies_for_pod) == 0
         if before_exposed:
             exposed_before += 1
@@ -229,23 +259,64 @@ def simulate_policy_change(
                 "namespace": namespace,
                 "pod_name": name,
                 "change": change,
-                "before_policies": before_policies,
+                "before_policies": before_policies_for_pod,
                 "after_policies": after_policies_for_pod,
             })
             (newly_covered if change == "became_covered" else newly_exposed).append(ref)
-
-    warnings: List[str] = []
-    for unsupported in find_unsupported_selectors(current):
-        warnings.append(
-            f"Policy '{unsupported['policy_name']}' uses selector syntax this tool cannot "
-            "evaluate and is left out of the selection for that policy: "
-            f"{unsupported['selector']}"
-        )
 
     selected_pods.sort(key=lambda p: (p["namespace"], p["pod_name"]))
     changes.sort(key=lambda c: (c["namespace"], c["pod_name"]))
     newly_covered.sort(key=lambda p: (p["namespace"], p["pod_name"]))
     newly_exposed.sort(key=lambda p: (p["namespace"], p["pod_name"]))
+
+    return {
+        "selected_pods": selected_pods,
+        "changes": changes,
+        "newly_covered": newly_covered,
+        "newly_covered_count": len(newly_covered),
+        "newly_exposed": newly_exposed,
+        "newly_exposed_count": len(newly_exposed),
+        "exposed_before": exposed_before,
+        "exposed_after": exposed_after,
+        "covered_before": len(pods) - exposed_before,
+        "covered_after": len(pods) - exposed_after,
+        "namespace_summary": sorted(ns_summary.values(), key=lambda e: e["namespace"]),
+    }
+
+
+def simulate_policy_change(
+    pods: List[Dict[str, Any]],
+    policies: List[Dict[str, Any]],
+    draft: Dict[str, Any],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """Simulate adding or replacing a policy and report the coverage delta.
+
+    Args:
+        pods: dicts with ``name``, ``namespace``, ``labels``.
+        policies: current detailed policy dicts (``get_cni_policies_detailed``).
+        draft: draft policy dict (validated by :func:`validate_policy_draft`).
+        namespace_labels: optional namespace -> labels map for namespaceSelector.
+
+    Returns:
+        Dict with the draft policy summary, the diff against the existing
+        policy (when replacing), the pods it selects, the coverage change
+        (newly covered / newly exposed / per-pod changes), before/after
+        exposed counts, per-namespace summary and warnings.
+    """
+    draft_policy = normalize_policy(draft)
+    current = [normalize_policy(p) for p in policies if isinstance(p, dict)]
+
+    existing = next(
+        (p for p in current if policy_identity(p) == policy_identity(draft_policy)),
+        None,
+    )
+    after_policies = [p for p in current if policy_identity(p) != policy_identity(draft_policy)]
+    after_policies.append(draft_policy)
+
+    delta = _compute_coverage_delta(
+        pods, current, after_policies, namespace_labels, focus_policy=draft_policy
+    )
 
     return {
         "policy": {
@@ -258,18 +329,59 @@ def simulate_policy_change(
             "tier": draft_policy["tier"],
             "namespace_selector": draft_policy["namespace_selector"],
         },
-        "replaces_existing": replaces_existing,
-        "selected_pods": selected_pods,
-        "selected_count": len(selected_pods),
-        "newly_covered": newly_covered,
-        "newly_covered_count": len(newly_covered),
-        "newly_exposed": newly_exposed,
-        "newly_exposed_count": len(newly_exposed),
-        "changes": changes,
-        "exposed_before": exposed_before,
-        "exposed_after": exposed_after,
-        "covered_before": len(pods) - exposed_before,
-        "covered_after": len(pods) - exposed_after,
-        "namespace_summary": sorted(ns_summary.values(), key=lambda e: e["namespace"]),
-        "warnings": warnings,
+        "replaces_existing": existing is not None,
+        "diff": diff_policies(existing, draft_policy) if existing is not None else [],
+        "selected_pods": delta["selected_pods"],
+        "selected_count": len(delta["selected_pods"]),
+        "newly_covered": delta["newly_covered"],
+        "newly_covered_count": delta["newly_covered_count"],
+        "newly_exposed": delta["newly_exposed"],
+        "newly_exposed_count": delta["newly_exposed_count"],
+        "changes": delta["changes"],
+        "exposed_before": delta["exposed_before"],
+        "exposed_after": delta["exposed_after"],
+        "covered_before": delta["covered_before"],
+        "covered_after": delta["covered_after"],
+        "namespace_summary": delta["namespace_summary"],
+        "warnings": _warnings_for_unsupported(current),
+    }
+
+
+def simulate_policy_removal(
+    pods: List[Dict[str, Any]],
+    policies: List[Dict[str, Any]],
+    target: Dict[str, Any],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """Simulate removing a policy and report the coverage delta.
+
+    ``target`` identifies the policy by type, namespace and name.
+    """
+    target_policy = normalize_policy(target)
+    current = [normalize_policy(p) for p in policies if isinstance(p, dict)]
+    identity = policy_identity(target_policy)
+    removed = next((p for p in current if policy_identity(p) == identity), None)
+    after_policies = [p for p in current if policy_identity(p) != identity]
+
+    delta = _compute_coverage_delta(pods, current, after_policies, namespace_labels)
+
+    return {
+        "policy": {
+            "name": target_policy["name"],
+            "namespace": target_policy["namespace"],
+            "type": target_policy["type"],
+        },
+        "removed": removed is not None,
+        "removed_policy": removed,
+        "changes": delta["changes"],
+        "newly_covered": delta["newly_covered"],
+        "newly_covered_count": delta["newly_covered_count"],
+        "newly_exposed": delta["newly_exposed"],
+        "newly_exposed_count": delta["newly_exposed_count"],
+        "exposed_before": delta["exposed_before"],
+        "exposed_after": delta["exposed_after"],
+        "covered_before": delta["covered_before"],
+        "covered_after": delta["covered_after"],
+        "namespace_summary": delta["namespace_summary"],
+        "warnings": _warnings_for_unsupported(current),
     }

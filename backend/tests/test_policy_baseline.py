@@ -7,8 +7,10 @@ from services.policy_baseline import (
     BaselineStoreError,
     compute_policy_drift,
     delete_baseline,
+    list_snapshots,
     load_baseline,
     save_baseline,
+    select_baseline,
     snapshot_policy,
 )
 
@@ -147,3 +149,33 @@ class TestBaselineStorage:
         monkeypatch.setenv("POLICY_BASELINE_FILE", str(path))
         with pytest.raises(BaselineStoreError):
             load_baseline()
+
+    def test_save_keeps_previous_snapshots_in_history(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("POLICY_BASELINE_FILE", str(tmp_path / "baseline.json"))
+        first = save_baseline([policy()], saved_by="alice")
+        second = save_baseline([policy(), policy("other")], saved_by="bob")
+
+        loaded = load_baseline()
+        assert loaded["saved_by"] == "bob"
+        assert loaded["policy_count"] == 2
+        assert len(loaded["history"]) == 1
+        previous = loaded["history"][0]
+        assert previous["saved_by"] == "alice"
+        assert previous["policy_count"] == 1
+        assert previous["policies"][0]["name"] == "allow-web"
+
+        snapshots = list_snapshots(loaded)
+        assert [s["saved_by"] for s in snapshots] == ["bob", "alice"]
+        assert select_baseline(loaded, first["saved_at"])["saved_by"] == "alice"
+        assert select_baseline(loaded, second["saved_at"])["saved_by"] == "bob"
+        assert select_baseline(loaded, None)["saved_by"] == "bob"
+        assert select_baseline(loaded, "missing") is None
+
+    def test_history_is_bounded(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("POLICY_BASELINE_FILE", str(tmp_path / "baseline.json"))
+        monkeypatch.setattr("services.policy_baseline.MAX_HISTORY", 2)
+        for i in range(4):
+            save_baseline([policy(f"p-{i}")], saved_by=f"user-{i}")
+        loaded = load_baseline()
+        assert loaded["saved_by"] == "user-3"
+        assert [item["saved_by"] for item in loaded["history"]] == ["user-2", "user-1"]
