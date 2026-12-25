@@ -15,7 +15,7 @@ category order above, then by namespace and title.
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from services.utils import compute_policy_coverage
+from services.utils import calico_selector_matches, compute_policy_coverage, namespace_labels_for
 
 DEFAULT_IPAM_THRESHOLD = 80.0
 
@@ -58,21 +58,33 @@ def _policy_denies_by_default(policy: Dict[str, Any], direction: str) -> bool:
     return True
 
 
-def _has_default_deny_ingress(namespace: str, policies: List[Dict[str, Any]]) -> bool:
+def _namespace_in_scope(
+    policy: Dict[str, Any],
+    namespace: str,
+    namespace_labels: Optional[Dict[str, Dict[str, str]]],
+) -> bool:
+    """True when a default-deny policy applies to the whole namespace."""
+    if policy.get("type") == "NetworkPolicy":
+        return policy.get("namespace") == namespace
+    namespace_selector = policy.get("namespace_selector")
+    if not namespace_selector or _is_wildcard_selector(namespace_selector):
+        return True
+    return calico_selector_matches(namespace_labels_for(namespace_labels, namespace), namespace_selector)
+
+
+def _has_default_deny_ingress(
+    namespace: str,
+    policies: List[Dict[str, Any]],
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
+) -> bool:
     for policy in policies:
         if not isinstance(policy, dict):
             continue
         if not _policy_denies_by_default(policy, "ingress"):
             continue
-        if policy.get("type") == "NetworkPolicy":
-            if policy.get("namespace") == namespace and _is_wildcard_selector(policy.get("selector")):
-                return True
-            continue
-        # GlobalNetworkPolicy: applies cluster-wide unless restricted.
         if not _is_wildcard_selector(policy.get("selector")):
             continue
-        namespace_selector = policy.get("namespace_selector")
-        if not namespace_selector or _is_wildcard_selector(namespace_selector):
+        if _namespace_in_scope(policy, namespace, namespace_labels):
             return True
     return False
 
@@ -86,6 +98,7 @@ def compute_findings(
     coverage: Optional[List[Dict[str, Any]]] = None,
     ipam_threshold: float = DEFAULT_IPAM_THRESHOLD,
     now: Optional[datetime] = None,
+    namespace_labels: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Build the prioritized findings report.
 
@@ -100,6 +113,7 @@ def compute_findings(
         coverage: optional precomputed ``compute_policy_coverage`` output.
         ipam_threshold: utilization percentage at which a pool is flagged.
         now: optional timestamp for deterministic tests.
+        namespace_labels: optional namespace -> labels map for namespaceSelector.
     """
     bgp_peers = bgp_peers or []
     ipam_blocks = ipam_blocks or []
@@ -108,7 +122,7 @@ def compute_findings(
     findings: List[Dict[str, Any]] = []
 
     if coverage is None:
-        coverage = compute_policy_coverage(pods, policies)
+        coverage = compute_policy_coverage(pods, policies, namespace_labels)
 
     # ── Exposed pods ─────────────────────────────────────────────
     for item in coverage:
@@ -133,7 +147,7 @@ def compute_findings(
     # ── Namespaces without a default-deny ingress policy ─────────
     namespaces = sorted({p.get("namespace", "") for p in pods if p.get("namespace")})
     for namespace in namespaces:
-        if _has_default_deny_ingress(namespace, policies):
+        if _has_default_deny_ingress(namespace, policies, namespace_labels):
             continue
         findings.append({
             "id": f"no-default-deny:{namespace}",

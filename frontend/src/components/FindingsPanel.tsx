@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { apiJson } from '../api'
+import { useSession } from '../auth'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
@@ -6,11 +8,9 @@ import type {
   DataSourceStatus,
   FindingCategory,
   FindingItem,
-  FindingSeverity,
   FindingsReport,
+  FindingSeverity,
 } from '../types'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 const CATEGORY_ORDER: FindingCategory[] = [
   'exposed-pod',
@@ -35,14 +35,34 @@ const SEVERITY_RANK: Record<FindingSeverity, number> = {
   low: 3,
 }
 
-function FindingCard({ finding }: { finding: FindingItem }) {
+function FindingCard({ finding, isAdmin, busy, onToggleAck }: {
+  finding: FindingItem
+  isAdmin: boolean
+  busy: boolean
+  onToggleAck: (finding: FindingItem) => void
+}) {
+  const acknowledged = Boolean(finding.acknowledged)
   return (
-    <div className={`finding-card severity-${finding.severity}`}>
+    <div className={`finding-card severity-${finding.severity} ${acknowledged ? 'acknowledged' : ''}`}>
       <div className="finding-card-head">
         <span className={`finding-severity ${finding.severity}`}>{finding.severity}</span>
         <span className="finding-category">{CATEGORY_LABELS[finding.category] || finding.category}</span>
         {finding.namespace && <span className="coverage-ns-tag">{finding.namespace}</span>}
+        {acknowledged && <span className="badge badge-muted">Acknowledged</span>}
         <span className="finding-target"><code>{finding.target}</code></span>
+        {isAdmin && (
+          <button
+            type="button"
+            className="refresh-btn finding-ack-btn"
+            onClick={() => onToggleAck(finding)}
+            disabled={busy}
+            aria-label={`${acknowledged ? 'Restore' : 'Dismiss'} finding: ${finding.title}`}
+            title={acknowledged ? 'Show this finding again' : 'Hide this finding from the open list'}
+          >
+            <Icon name={acknowledged ? 'refresh-cw' : 'check'} size={13} />
+            {busy ? 'Saving...' : acknowledged ? 'Restore' : 'Dismiss'}
+          </button>
+        )}
       </div>
       <h4 className="finding-title">{finding.title}</h4>
       <p className="finding-detail">{finding.detail}</p>
@@ -50,41 +70,47 @@ function FindingCard({ finding }: { finding: FindingItem }) {
         <Icon name="info" size={13} />
         <span>{finding.suggestion}</span>
       </div>
+      {acknowledged && (finding.acknowledged_by || finding.acknowledged_at) && (
+        <p className="finding-ack-meta">
+          Acknowledged
+          {finding.acknowledged_by ? ` by ${finding.acknowledged_by}` : ''}
+          {finding.acknowledged_at ? ` at ${new Date(finding.acknowledged_at).toLocaleString()}` : ''}
+        </p>
+      )}
     </div>
   )
 }
 
 export function FindingsPanel() {
+  const session = useSession()
+  const isAdmin = session?.role === 'admin'
+
   const [report, setReport] = useState<FindingsReport | null>(null)
   const [status, setStatus] = useState<DataSourceStatus>('unknown')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<'all' | FindingCategory>('all')
+  const [showAcknowledged, setShowAcknowledged] = useState(false)
+  const [ackBusyId, setAckBusyId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/findings`)
-      const body = await res.json().catch(() => null)
-      if (!res.ok) {
-        setError(`Request failed (HTTP ${res.status})`)
-        setStatus('error')
-        return
-      }
-      if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-        setReport(body.data as FindingsReport)
-        setStatus(body.status === 'mock' ? 'mock' : 'live')
-        setError(null)
-      } else {
-        setReport(null)
-        setStatus('error')
-        setError(body?.error || 'Could not load findings')
-      }
-    } catch (e) {
+    const result = await apiJson<FindingsReport>('/api/findings')
+    setLoading(false)
+    const body = result.body
+    if (!result.ok) {
+      setError(result.error || 'Could not load findings')
       setStatus('error')
-      setError(e instanceof Error ? e.message : 'Network error')
-    } finally {
-      setLoading(false)
+      return
+    }
+    if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
+      setReport(body.data)
+      setStatus(body.status === 'mock' ? 'mock' : 'live')
+      setError(null)
+    } else {
+      setReport(null)
+      setStatus('error')
+      setError(body?.error || 'Could not load findings')
     }
   }, [])
 
@@ -95,21 +121,75 @@ export function FindingsPanel() {
     return () => window.clearTimeout(timer)
   }, [load])
 
+  const toggleAck = useCallback(async (finding: FindingItem) => {
+    const next = !finding.acknowledged
+    setAckBusyId(finding.id)
+    setError(null)
+    const result = await apiJson<{
+      id: string
+      acknowledged: boolean
+      acknowledged_at?: string
+      acknowledged_by?: string
+    }>('/api/findings/ack', {
+      method: 'POST',
+      body: { id: finding.id, acknowledged: next },
+      auth: true,
+    })
+    setAckBusyId(null)
+    if (!result.ok || result.body?.status !== 'success') {
+      setError(result.error || result.body?.error || 'Could not update the finding acknowledgement.')
+      return
+    }
+    const ackData = result.body?.data
+    setReport(prev => prev ? {
+      ...prev,
+      findings: prev.findings.map(f => (
+        f.id === finding.id
+          ? {
+            ...f,
+            acknowledged: next,
+            acknowledged_at: ackData?.acknowledged_at ?? null,
+            acknowledged_by: ackData?.acknowledged_by ?? null,
+          }
+          : f
+      )),
+    } : prev)
+  }, [])
+
+  const allFindings = report?.findings ?? []
+  const openFindings = useMemo(
+    () => (report?.findings ?? []).filter(f => !f.acknowledged),
+    [report],
+  )
+  const acknowledgedCount = allFindings.length - openFindings.length
+
+  const activeFindings = useMemo(
+    () => (report ? (showAcknowledged ? report.findings : openFindings) : []),
+    [report, showAcknowledged, openFindings],
+  )
+
   const visible = useMemo(() => {
-    if (!report) return []
     const items = filter === 'all'
-      ? report.findings
-      : report.findings.filter(f => f.category === filter)
+      ? activeFindings
+      : activeFindings.filter(f => f.category === filter)
     return [...items].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-  }, [report, filter])
+  }, [activeFindings, filter])
 
   const categories = useMemo(() => {
-    if (!report) return []
-    return CATEGORY_ORDER.filter(c => (report.by_category[c] || 0) > 0)
-  }, [report])
+    const counts = new Map<FindingCategory, number>()
+    for (const f of activeFindings) counts.set(f.category, (counts.get(f.category) || 0) + 1)
+    return CATEGORY_ORDER.filter(c => (counts.get(c) || 0) > 0)
+  }, [activeFindings])
 
-  const summary = report?.summary
-  const urgent = summary ? (summary.critical || 0) + (summary.high || 0) : 0
+  const openSummary = useMemo(() => {
+    const counts = { total: openFindings.length, urgent: 0, medium: 0, low: 0 }
+    for (const f of openFindings) {
+      if (f.severity === 'critical' || f.severity === 'high') counts.urgent += 1
+      else if (f.severity === 'medium') counts.medium += 1
+      else if (f.severity === 'low') counts.low += 1
+    }
+    return counts
+  }, [openFindings])
 
   return (
     <div className="subsection findings-panel">
@@ -131,7 +211,8 @@ export function FindingsPanel() {
       <p className="findings-intro">
         One prioritized list of problems to fix first: exposed pods, namespaces without
         default-deny, BGP sessions down, IPAM pools over the threshold, and privileged or root
-        containers. High-severity items are listed first.
+        containers. High-severity items are listed first. Admins can dismiss a finding to keep
+        the open list focused.
       </p>
 
       {error && (
@@ -145,25 +226,31 @@ export function FindingsPanel() {
         <div className="findings-loading"><div className="spinner" /><span>Loading findings...</span></div>
       )}
 
-      {report && summary && (
+      {report && (
         <>
           <div className="findings-summary-grid">
             <div className="findings-summary-card">
-              <span className="findings-summary-value">{summary.total}</span>
-              <span className="findings-summary-label">Total findings</span>
+              <span className="findings-summary-value">{openSummary.total}</span>
+              <span className="findings-summary-label">Open findings</span>
             </div>
             <div className="findings-summary-card high">
-              <span className="findings-summary-value">{urgent}</span>
+              <span className="findings-summary-value">{openSummary.urgent}</span>
               <span className="findings-summary-label">Critical + High</span>
             </div>
             <div className="findings-summary-card medium">
-              <span className="findings-summary-value">{summary.medium}</span>
+              <span className="findings-summary-value">{openSummary.medium}</span>
               <span className="findings-summary-label">Medium</span>
             </div>
             <div className="findings-summary-card low">
-              <span className="findings-summary-value">{summary.low}</span>
+              <span className="findings-summary-value">{openSummary.low}</span>
               <span className="findings-summary-label">Low</span>
             </div>
+            {acknowledgedCount > 0 && (
+              <div className="findings-summary-card acknowledged">
+                <span className="findings-summary-value">{acknowledgedCount}</span>
+                <span className="findings-summary-label">Acknowledged</span>
+              </div>
+            )}
           </div>
 
           <div className="findings-filter-row">
@@ -172,18 +259,31 @@ export function FindingsPanel() {
               className={`security-chip ${filter === 'all' ? 'active' : ''}`}
               onClick={() => setFilter('all')}
             >
-              All ({report.findings.length})
+              All ({activeFindings.length})
             </button>
-            {categories.map(cat => (
+            {categories.map(cat => {
+              const count = activeFindings.filter(f => f.category === cat).length
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`security-chip ${filter === cat ? 'active' : ''}`}
+                  onClick={() => setFilter(cat)}
+                >
+                  {CATEGORY_LABELS[cat]} ({count})
+                </button>
+              )
+            })}
+            {acknowledgedCount > 0 && (
               <button
-                key={cat}
                 type="button"
-                className={`security-chip ${filter === cat ? 'active' : ''}`}
-                onClick={() => setFilter(cat)}
+                className={`security-chip findings-ack-toggle ${showAcknowledged ? 'active' : ''}`}
+                aria-pressed={showAcknowledged}
+                onClick={() => setShowAcknowledged(prev => !prev)}
               >
-                {CATEGORY_LABELS[cat]} ({report.by_category[cat] || 0})
+                {showAcknowledged ? 'Hide acknowledged' : `Show acknowledged (${acknowledgedCount})`}
               </button>
-            ))}
+            )}
           </div>
 
           {report.warnings.length > 0 && (
@@ -198,11 +298,17 @@ export function FindingsPanel() {
             </div>
           )}
 
-          {report.findings.length === 0 ? (
+          {allFindings.length === 0 ? (
             <EmptyState
               icon={<Icon name="check" size={48} />}
               message="No findings"
               submessage="No exposed pods, missing default-deny, down BGP peers, full IPAM pools or privileged containers were found."
+            />
+          ) : openFindings.length === 0 && !showAcknowledged ? (
+            <EmptyState
+              icon={<Icon name="check" size={48} />}
+              message="All findings acknowledged"
+              submessage="Dismissed findings stay hidden until you restore them or show acknowledged items."
             />
           ) : visible.length === 0 ? (
             <EmptyState
@@ -212,13 +318,22 @@ export function FindingsPanel() {
             />
           ) : (
             <div className="findings-list">
-              {visible.map(f => <FindingCard key={f.id} finding={f} />)}
+              {visible.map(f => (
+                <FindingCard
+                  key={f.id}
+                  finding={f}
+                  isAdmin={isAdmin}
+                  busy={ackBusyId === f.id}
+                  onToggleAck={finding => { void toggleAck(finding) }}
+                />
+              ))}
             </div>
           )}
 
           <p className="findings-caveat">
-            IPAM pools are flagged at {report.ipam_threshold_pct}% utilization. This page is
-            read-only and refreshes when you open it or press Refresh.
+            IPAM pools are flagged at {report.ipam_threshold_pct}% utilization. This page refreshes
+            when you open it or press Refresh. Acknowledged findings are saved on the backend and
+            stay hidden until restored.
           </p>
         </>
       )}
@@ -277,6 +392,7 @@ export function FindingsPanel() {
         .findings-summary-card.high .findings-summary-value { color: var(--warning); }
         .findings-summary-card.medium .findings-summary-value { color: var(--primary); }
         .findings-summary-card.low .findings-summary-value { color: var(--info); }
+        .findings-summary-card.acknowledged .findings-summary-value { color: var(--text-secondary); }
         .findings-summary-label {
           font-size: 12px;
           color: var(--text-secondary);
@@ -287,6 +403,9 @@ export function FindingsPanel() {
           flex-wrap: wrap;
           gap: 8px;
           margin-bottom: 16px;
+        }
+        .findings-ack-toggle {
+          margin-left: auto;
         }
         .findings-warnings {
           padding: 12px 14px;
@@ -327,6 +446,10 @@ export function FindingsPanel() {
         .finding-card.severity-high { border-left-color: var(--danger); }
         .finding-card.severity-medium { border-left-color: var(--warning); }
         .finding-card.severity-low { border-left-color: var(--info); }
+        .finding-card.acknowledged {
+          opacity: 0.65;
+          border-left-color: var(--text-tertiary);
+        }
         .finding-card-head {
           display: flex;
           align-items: center;
@@ -371,6 +494,10 @@ export function FindingsPanel() {
           font-family: var(--font-mono);
           color: var(--text-secondary);
         }
+        .finding-ack-btn {
+          padding: 4px 8px;
+          font-size: 11px;
+        }
         .finding-title {
           font-size: 14px;
           font-weight: 600;
@@ -395,6 +522,11 @@ export function FindingsPanel() {
         .finding-suggestion svg {
           flex-shrink: 0;
           margin-top: 2px;
+        }
+        .finding-ack-meta {
+          margin: 8px 0 0;
+          font-size: 11px;
+          color: var(--text-tertiary);
         }
         .findings-caveat {
           margin-top: 16px;

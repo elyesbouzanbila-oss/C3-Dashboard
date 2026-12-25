@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { FindingsPanel } from './FindingsPanel'
+import { clearSession, saveSession } from '../auth'
 import type { FindingsReport } from '../types'
 
 const REPORT: FindingsReport = {
@@ -68,6 +69,7 @@ describe('FindingsPanel', () => {
   })
 
   afterEach(() => {
+    clearSession()
     vi.unstubAllGlobals()
   })
 
@@ -112,6 +114,61 @@ describe('FindingsPanel', () => {
   it('shows an error when the endpoint fails', async () => {
     fetchMock.mockReturnValueOnce(jsonResponse({ status: 'error', error: 'cluster unreachable' }, 502))
     render(<FindingsPanel />)
-    await waitFor(() => expect(screen.getByText('Request failed (HTTP 502)')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('cluster unreachable')).toBeInTheDocument())
+  })
+
+  it('hides Dismiss controls from viewers', async () => {
+    fetchMock.mockReturnValueOnce(jsonResponse({ status: 'success', data: REPORT }))
+    render(<FindingsPanel />)
+    await waitFor(() => expect(screen.getByText('BGP peer 10.0.0.2 is down')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /Dismiss finding/ })).not.toBeInTheDocument()
+  })
+
+  it('lets an admin dismiss and restore a finding', async () => {
+    saveSession({ token: 'admin-token', username: 'admin', role: 'admin' })
+    fetchMock
+      .mockReturnValueOnce(jsonResponse({ status: 'success', data: REPORT }))
+      .mockReturnValueOnce(jsonResponse({
+        status: 'success',
+        data: {
+          id: 'bgp-down|10.0.0.2',
+          acknowledged: true,
+          acknowledged_at: '2026-12-24T21:00:00Z',
+          acknowledged_by: 'admin',
+        },
+      }))
+      .mockReturnValueOnce(jsonResponse({
+        status: 'success',
+        data: { id: 'bgp-down|10.0.0.2', acknowledged: false },
+      }))
+    render(<FindingsPanel />)
+    await waitFor(() => expect(screen.getByText('BGP peer 10.0.0.2 is down')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss finding: BGP peer 10.0.0.2 is down' }))
+    await waitFor(() => expect(screen.queryByText('BGP peer 10.0.0.2 is down')).not.toBeInTheDocument())
+
+    const [ackUrl, ackInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(ackUrl).toBe('/api/findings/ack')
+    expect(ackInit.method).toBe('POST')
+    expect((ackInit.headers as Record<string, string>)['X-Super-User-Token']).toBe('admin-token')
+    expect(JSON.parse(String(ackInit.body))).toEqual({
+      id: 'bgp-down|10.0.0.2',
+      acknowledged: true,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show acknowledged (1)' }))
+    const restore = await screen.findByRole('button', { name: 'Restore finding: BGP peer 10.0.0.2 is down' })
+    expect(screen.getByText('BGP peer 10.0.0.2 is down')).toBeInTheDocument()
+    expect(screen.getByText(/Acknowledged by admin/)).toBeInTheDocument()
+
+    fireEvent.click(restore)
+    await waitFor(() => expect(
+      screen.getByRole('button', { name: 'Dismiss finding: BGP peer 10.0.0.2 is down' }),
+    ).toBeInTheDocument())
+    expect(JSON.parse(String((fetchMock.mock.calls[2][1] as RequestInit).body))).toEqual({
+      id: 'bgp-down|10.0.0.2',
+      acknowledged: false,
+    })
+    expect(screen.queryByText(/Acknowledged by admin/)).not.toBeInTheDocument()
   })
 })
