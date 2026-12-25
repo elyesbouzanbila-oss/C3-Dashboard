@@ -107,6 +107,7 @@ describe('PolicyDriftPanel', () => {
     expect(screen.getByText('Added rules')).toBeInTheDocument()
     expect(screen.getByText(/"action": "Deny"/)).toBeInTheDocument()
     expect(screen.getByText(/Baseline saved/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Baseline to compare with')).not.toBeInTheDocument()
   })
 
   it('lets an admin save a baseline with the admin token', async () => {
@@ -178,5 +179,27 @@ describe('PolicyDriftPanel', () => {
     fetchMock.mockReturnValueOnce(jsonResponse({ status: 'error', error: 'baseline file is corrupt' }, 503))
     render(<PolicyDriftPanel />)
     await waitFor(() => expect(screen.getByText('baseline file is corrupt')).toBeInTheDocument())
+  })
+
+  it('compares against an older saved baseline from history', async () => {
+    const withHistory: PolicyDriftData = {
+      ...DRIFT,
+      history: [
+        { saved_at: '2026-12-20T10:00:00Z', saved_by: 'admin', policy_count: 3 },
+        { saved_at: '2026-12-19T09:00:00Z', saved_by: 'admin', policy_count: 2 },
+      ],
+    }
+    fetchMock
+      .mockReturnValueOnce(jsonResponse({ status: 'success', data: withHistory }))
+      .mockReturnValueOnce(jsonResponse({ status: 'success', data: withHistory }))
+    render(<PolicyDriftPanel />)
+    await waitFor(() => expect(screen.getByText('Added policies')).toBeInTheDocument())
+
+    const select = screen.getByLabelText('Baseline to compare with')
+    fireEvent.change(select, { target: { value: '2026-12-19T09:00:00Z' } })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/cni/policies/drift?baseline_at=2026-12-19T09%3A00%3A00Z',
+      expect.anything(),
+    ))
   })
 })

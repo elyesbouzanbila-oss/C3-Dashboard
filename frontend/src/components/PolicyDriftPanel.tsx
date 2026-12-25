@@ -3,7 +3,8 @@ import { useTabSubscription } from '../context/DashboardContext'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
-import { apiErrorMessage, getAuthHeaders, handleAuthFailure, useSession } from '../auth'
+import { apiJson } from '../api'
+import { useSession } from '../auth'
 import type {
   DataSourceStatus,
   DriftChange,
@@ -11,8 +12,6 @@ import type {
   DriftRuleChange,
   PolicyDriftData,
 } from '../types'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 function formatValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '(none)'
@@ -124,37 +123,33 @@ export function PolicyDriftPanel() {
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [selectedBaselineAt, setSelectedBaselineAt] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (baselineAt: string) => {
     setLoading(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/cni/policies/drift`)
-      const body = await res.json().catch(() => null)
-      if (!res.ok) {
-        setError(apiErrorMessage(body, res.status))
-        setStatus('error')
-        return
-      }
-      if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-        setData(body.data as PolicyDriftData)
-        setStatus(body.status === 'mock' ? 'mock' : 'live')
-        setError(null)
-      } else {
-        setData(null)
-        setStatus('error')
-        setError(body?.error || 'Could not load policy drift')
-      }
-    } catch (e) {
+    const query = baselineAt ? `?baseline_at=${encodeURIComponent(baselineAt)}` : ''
+    const result = await apiJson<PolicyDriftData>(`/api/cni/policies/drift${query}`)
+    setLoading(false)
+    const body = result.body
+    if (!result.ok) {
+      setError(result.error || 'Could not load policy drift')
       setStatus('error')
-      setError(e instanceof Error ? e.message : 'Network error')
-    } finally {
-      setLoading(false)
+      return
+    }
+    if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
+      setData(body.data)
+      setStatus(body.status === 'mock' ? 'mock' : 'live')
+      setError(null)
+    } else {
+      setData(null)
+      setStatus('error')
+      setError(body?.error || 'Could not load policy drift')
     }
   }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void load()
+      void load('')
     }, 0)
     return () => window.clearTimeout(timer)
   }, [load])
@@ -163,48 +158,38 @@ export function PolicyDriftPanel() {
     setBusy('save')
     setError(null)
     setNotice(null)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/cni/policies/baseline`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-      })
-      handleAuthFailure(res)
-      const body = await res.json().catch(() => null)
-      if (!res.ok || body?.status !== 'success') {
-        setError(apiErrorMessage(body, res.status))
-        return
-      }
-      setNotice(`Baseline saved with ${body.data.policy_count} policies.`)
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Network error')
-    } finally {
-      setBusy(null)
+    const result = await apiJson<{ policy_count: number }>('/api/cni/policies/baseline', {
+      method: 'POST', auth: true,
+    })
+    setBusy(null)
+    if (!result.ok || result.body?.status !== 'success' || !result.body.data) {
+      setError(result.error || result.body?.error || 'Could not save the baseline')
+      return
     }
+    setNotice(`Baseline saved with ${result.body.data.policy_count} policies.`)
+    setSelectedBaselineAt('')
+    await load('')
   }
 
   const deleteBaseline = async () => {
     setBusy('delete')
     setError(null)
     setNotice(null)
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/cni/policies/baseline`, {
-        method: 'DELETE',
-        headers: getAuthHeaders(),
-      })
-      handleAuthFailure(res)
-      const body = await res.json().catch(() => null)
-      if (!res.ok || body?.status !== 'success') {
-        setError(apiErrorMessage(body, res.status))
-        return
-      }
-      setNotice('Baseline deleted.')
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Network error')
-    } finally {
-      setBusy(null)
+    const result = await apiJson('/api/cni/policies/baseline', { method: 'DELETE', auth: true })
+    setBusy(null)
+    if (!result.ok || result.body?.status !== 'success') {
+      setError(result.error || result.body?.error || 'Could not delete the baseline')
+      return
     }
+    setNotice('Baseline deleted.')
+    setSelectedBaselineAt('')
+    await load('')
+  }
+
+  const selectBaseline = (savedAt: string) => {
+    setSelectedBaselineAt(savedAt)
+    setError(null)
+    void load(savedAt)
   }
 
   const drift = data?.drift
@@ -218,7 +203,7 @@ export function PolicyDriftPanel() {
         <button
           type="button"
           className="refresh-btn"
-          onClick={() => { void load() }}
+          onClick={() => { void load(selectedBaselineAt) }}
           disabled={loading}
           title="Reload drift"
         >
@@ -289,14 +274,34 @@ export function PolicyDriftPanel() {
 
       {data?.has_baseline && data.baseline && summary && drift && (
         <>
-          <div className="drift-baseline">
-            <Icon name="clock" size={14} />
-            <span>
-              Baseline saved {' '}
-              <strong>{data.baseline.saved_at ? new Date(data.baseline.saved_at).toLocaleString() : 'unknown time'}</strong>
-              {data.baseline.saved_by ? <> by <strong>{data.baseline.saved_by}</strong></> : null}
-              {' · '}{data.baseline.policy_count} policies
-            </span>
+          <div className="drift-baseline-row">
+            <div className="drift-baseline">
+              <Icon name="clock" size={14} />
+              <span>
+                Baseline saved {' '}
+                <strong>{data.baseline.saved_at ? new Date(data.baseline.saved_at).toLocaleString() : 'unknown time'}</strong>
+                {data.baseline.saved_by ? <> by <strong>{data.baseline.saved_by}</strong></> : null}
+                {' · '}{data.baseline.policy_count} policies
+              </span>
+            </div>
+            {data.history && data.history.length > 1 && (
+              <label className="drift-history-select">
+                <span className="drift-history-label">Compare with</span>
+                <select
+                  aria-label="Baseline to compare with"
+                  value={selectedBaselineAt || data.baseline.saved_at || ''}
+                  onChange={e => selectBaseline(e.target.value)}
+                  disabled={loading}
+                >
+                  {data.history.map((h, i) => (
+                    <option key={h.saved_at || i} value={h.saved_at || ''}>
+                      {h.saved_at ? new Date(h.saved_at).toLocaleString() : 'unknown time'}
+                      {' · '}{h.saved_by || 'unknown'} · {h.policy_count} policies{i === 0 ? ' (latest)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
 
           <div className="coverage-summary-cards">
@@ -622,6 +627,41 @@ export function PolicyDriftPanel() {
           overflow-x: auto;
           white-space: pre-wrap;
           word-break: break-word;
+        }
+        .drift-baseline-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: wrap;
+          margin-bottom: 16px;
+        }
+        .drift-baseline-row .drift-baseline {
+          margin-bottom: 0;
+        }
+        .drift-history-select {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+          color: var(--text-secondary);
+        }
+        .drift-history-label {
+          font-size: 11px;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.4px;
+          color: var(--text-tertiary);
+        }
+        .drift-history-select select {
+          max-width: 320px;
+          padding: 6px 8px;
+          background-color: var(--bg);
+          border: 1px solid var(--border);
+          border-radius: var(--radius);
+          color: var(--text);
+          font-size: 12px;
+          font-family: inherit;
         }
         @media (max-width: 760px) {
           .drift-rule-pair {

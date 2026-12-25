@@ -2,7 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { PolicySimulatorPanel } from './PolicySimulatorPanel'
 import { saveSession, clearSession } from '../auth'
-import type { PolicySimulationResult } from '../types'
+import type { PolicyRemovalResult, PolicySimulationResult } from '../types'
 
 vi.mock('../context/DashboardContext', () => ({
   useDashboard: () => ({
@@ -175,5 +175,126 @@ describe('PolicySimulatorPanel', () => {
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toContain('/api/cni/policies/draft?')
     expect(url).toContain('name=allow-api')
+  })
+
+  it('keeps a loaded rule unchanged when it has no peer blocks', async () => {
+    fetchMock.mockReturnValueOnce(jsonResponse({
+      status: 'success',
+      data: {
+        name: 'allow-api',
+        type: 'NetworkPolicy',
+        namespace: 'production',
+        selector: "app == 'api'",
+        order: 500,
+        policy_type: ['Ingress'],
+        ingress: [{ action: 'Deny' }],
+        egress: [],
+      },
+    }))
+    render(<PolicySimulatorPanel />)
+    fireEvent.change(screen.getByLabelText(/Start from an existing policy/), {
+      target: { value: 'NetworkPolicy|production|allow-api' },
+    })
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('allow-api'))
+
+    fetchMock.mockReturnValueOnce(jsonResponse({ status: 'success', data: SIM_RESULT }))
+    fireEvent.click(screen.getByRole('button', { name: /^Simulate$/ }))
+    await waitFor(() => expect(screen.getByText('Simulation result')).toBeInTheDocument())
+
+    const [, simInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    const body = JSON.parse(String(simInit.body)) as { ingress: Array<Record<string, unknown>> }
+    expect(body.ingress).toEqual([{ action: 'Deny' }])
+  })
+
+  it('previews changes to an existing policy before apply', async () => {
+    render(<PolicySimulatorPanel />)
+    fillDraft()
+    fetchMock.mockReturnValueOnce(jsonResponse({
+      status: 'success',
+      data: {
+        ...SIM_RESULT,
+        replaces_existing: true,
+        diff: [
+          { field: 'selector', before: "app == 'we'", after: "app == 'web'" },
+          {
+            field: 'ingress',
+            direction: 'Ingress',
+            modified: [{ index: 0, before: { action: 'Deny' }, after: { action: 'Allow' } }],
+            added: [],
+            removed: [],
+          },
+        ],
+      },
+    }))
+    fireEvent.click(screen.getByRole('button', { name: /^Simulate$/ }))
+    await waitFor(() => expect(screen.getByText('Changes to existing policy')).toBeInTheDocument())
+    expect(screen.getByText('Replaces existing policy')).toBeInTheDocument()
+    expect(screen.getByText("app == 'we'")).toBeInTheDocument()
+    expect(screen.getByText(/"action": "Deny"/)).toBeInTheDocument()
+    expect(screen.getByText(/"action": "Allow"/)).toBeInTheDocument()
+  })
+
+  it('simulates removing an existing policy without applying it', async () => {
+    const removal: PolicyRemovalResult = {
+      policy: { name: 'allow-api', namespace: 'production', type: 'NetworkPolicy' },
+      removed: true,
+      newly_covered: [],
+      newly_covered_count: 0,
+      newly_exposed: [{ namespace: 'production', pod_name: 'api-1' }],
+      newly_exposed_count: 1,
+      changes: [{
+        namespace: 'production',
+        pod_name: 'api-1',
+        change: 'became_exposed',
+        before_policies: ['allow-api'],
+        after_policies: [],
+      }],
+      exposed_before: 0,
+      exposed_after: 1,
+      covered_before: 1,
+      covered_after: 0,
+      namespace_summary: [
+        { namespace: 'production', total: 1, exposed_before: 0, exposed_after: 1 },
+      ],
+      warnings: [],
+    }
+    fetchMock.mockReturnValueOnce(jsonResponse({
+      status: 'success',
+      data: {
+        name: 'allow-api',
+        type: 'NetworkPolicy',
+        namespace: 'production',
+        selector: "app == 'api'",
+        order: 500,
+        policy_type: ['Ingress'],
+        ingress: [],
+        egress: [],
+      },
+    }))
+    render(<PolicySimulatorPanel />)
+    expect(screen.queryByRole('button', { name: /Simulate Removal/ })).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Start from an existing policy/), {
+      target: { value: 'NetworkPolicy|production|allow-api' },
+    })
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('allow-api'))
+
+    fetchMock.mockReturnValueOnce(jsonResponse({ status: 'success', data: removal }))
+    fireEvent.click(screen.getByRole('button', { name: /Simulate Removal/ }))
+    await waitFor(() => expect(screen.getByText('Removal simulation result')).toBeInTheDocument())
+    expect(screen.getByText('Policy removed')).toBeInTheDocument()
+    expect(screen.getByText('Became exposed')).toBeInTheDocument()
+    expect(screen.getByText('0 → 1')).toBeInTheDocument()
+
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(url).toBe('/api/cni/policies/simulate-removal')
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>)['X-Super-User-Token']).toBe('admin-token')
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: 'allow-api',
+      type: 'NetworkPolicy',
+      namespace: 'production',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

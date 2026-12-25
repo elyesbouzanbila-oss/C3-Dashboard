@@ -3,9 +3,8 @@ import { useDashboard, useTabSubscription } from '../context/DashboardContext'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
+import { apiJson } from '../api'
 import type { DataSourceStatus, PolicyVerdictResult, VerdictDirectionResult } from '../types'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 const PROTOCOLS = ['TCP', 'UDP', 'ICMP', 'ICMPv6', 'SCTP', 'ANY'] as const
 
@@ -168,27 +167,24 @@ export function PolicyVerdictPanel() {
       })
       if (portValue !== null) params.set('port', String(portValue))
 
-      const res = await fetch(`${API_BASE_URL}/api/cni/policy-verdict?${params.toString()}`)
-      const body = await res.json().catch(() => null)
-      if (!res.ok) {
+      const apiResult = await apiJson<PolicyVerdictResult>(`/api/cni/policy-verdict?${params.toString()}`)
+      const body = apiResult.body
+      if (!apiResult.ok) {
         setResult(null)
         setStatus('error')
-        setError(body?.detail || body?.error || `Request failed (HTTP ${res.status})`)
+        setError(apiResult.error)
         return
       }
       if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-        setResult(body.data as PolicyVerdictResult)
+        setResult(body.data)
         setStatus(body.status === 'mock' ? 'mock' : 'live')
         setError(null)
       } else {
         setResult(null)
         setStatus('error')
-        setError(body?.error || body?.detail || 'Verdict unavailable')
+        const detail = typeof body?.detail === 'string' ? body.detail : ''
+        setError(body?.error || detail || 'Verdict unavailable')
       }
-    } catch (err) {
-      setResult(null)
-      setStatus('error')
-      setError(err instanceof Error ? err.message : 'Network error')
     } finally {
       setChecking(false)
     }
