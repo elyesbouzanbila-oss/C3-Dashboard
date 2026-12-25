@@ -32,10 +32,10 @@ logger = get_logger(__name__)
 # ── Security configuration ──────────────────────────────────────
 # Namespace whitelist for the diagnostics endpoint (ephemeral pod creation).
 # Only namespaces in this list are allowed as source/target for connectivity tests.
-# Set via env var DIAG_NAMESPACE_WHITELIST (comma-separated, defaults to "default,k8s-dashboard").
+# Set via env var DIAG_NAMESPACE_WHITELIST (comma-separated, defaults to "default,pharos").
 _DIAG_NS_WHITELIST = frozenset(
     ns.strip()
-    for ns in os.getenv("DIAG_NAMESPACE_WHITELIST", "default,k8s-dashboard").split(",")
+    for ns in os.getenv("DIAG_NAMESPACE_WHITELIST", "default,pharos").split(",")
     if ns.strip()
 )
 

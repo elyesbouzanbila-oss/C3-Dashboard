@@ -224,7 +224,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
   // ── Active tab state ────────────────────────────────────────
   const [activeTab, setActiveTab] = useState(() => {
-    const stored = localStorage.getItem('k8s-dashboard-tab')
+    const stored = localStorage.getItem('pharos-tab')
     return stored && stored !== 'dashboard' ? stored : 'cni-health'
   })
 
@@ -232,7 +232,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [refreshSignal, setRefreshSignal] = useState(0)
   const handleSetActiveTab = useCallback((tabId: string) => {
     setActiveTab(tabId)
-    localStorage.setItem('k8s-dashboard-tab', tabId)
+    localStorage.setItem('pharos-tab', tabId)
   }, [])
 
   // ── Refs ────────────────────────────────────────────────────

@@ -84,7 +84,7 @@ spec:
             # Create the secret before deploying:
             #   kubectl create secret generic dashboard-super-user \\
             #     --from-literal=password=<strong-password> \\
-            #     --from-literal=falco-webhook-secret=<strong-secret> -n k8s-dashboard
+            #     --from-literal=falco-webhook-secret=<strong-secret> -n pharos
             - name: SUPER_USER_PASSWORD
               valueFrom:
                 secretKeyRef:

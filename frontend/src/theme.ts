@@ -1,6 +1,6 @@
 export type Theme = 'gruvbox' | 'midnight'
 
-const STORAGE_KEY = 'k8s-dashboard-theme'
+const STORAGE_KEY = 'pharos-theme'
 const DEFAULT_THEME: Theme = 'gruvbox'
 
 function isTheme(value: string | null): value is Theme {

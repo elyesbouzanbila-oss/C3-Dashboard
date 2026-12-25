@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const STORAGE_KEY = 'k8s-dashboard-session'
+const STORAGE_KEY = 'pharos-session'
 
 async function loadAuthModule() {
   vi.resetModules()

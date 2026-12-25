@@ -23,7 +23,7 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: dashboard-tls
-  namespace: k8s-dashboard
+  namespace: pharos
 spec:
   # ── Secret created by cert-manager ─────────────────────────
   # The frontend deployment mounts this exact secret name.
@@ -90,7 +90,7 @@ spec:
 # kind: Certificate
 # metadata:
 #   name: dashboard-tls
-#   namespace: k8s-dashboard
+#   namespace: pharos
 # spec:
 #   secretName: dashboard-tls
 #   duration: 2160h   # 90 days (max for Let's Encrypt)

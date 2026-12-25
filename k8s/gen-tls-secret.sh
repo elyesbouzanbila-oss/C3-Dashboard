@@ -15,7 +15,7 @@
 set -euo pipefail
 
 HOSTNAME="${1:-dashboard.local}"
-NAMESPACE="${NAMESPACE:-k8s-dashboard}"
+NAMESPACE="${NAMESPACE:-pharos}"
 SECRET_NAME="dashboard-tls"
 TMPDIR=$(mktemp -d)
 

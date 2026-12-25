@@ -22,7 +22,7 @@ spec:
     path: k8s/base
   destination:
     server: https://kubernetes.default.svc
-    namespace: k8s-dashboard
+    namespace: pharos
   syncPolicy:
     automated:
       prune: true

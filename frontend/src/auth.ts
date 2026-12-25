@@ -10,7 +10,7 @@ export interface Session {
   expiresAt?: number
 }
 
-const STORAGE_KEY = 'k8s-dashboard-session'
+const STORAGE_KEY = 'pharos-session'
 
 /** Decode the `exp` claim from a backend token WITHOUT trusting it for auth.
  * Used only to drive the local session-expiry countdown; the backend still

@@ -199,7 +199,7 @@ the new super-user password.
 Optional environment variables: `AI_API_KEY=<key>` (enables the AI
 assistant; without it the assistant stays off and nothing breaks),
 `SUPER_USER_PASSWORD=<pw>`, `IMAGE_PREFIX=ghcr.io/me/` (pull images from a
-registry), `NAMESPACE=k8s-dashboard`.
+registry), `NAMESPACE=pharos`.
 
 ### Login and accounts
 
@@ -237,9 +237,9 @@ account's other sessions and issues a fresh 15-minute session.
 
 ```bash
 kubectl apply -f k8s/base/namespace.yaml
-kubectl create secret generic dashboard-api-key -n k8s-dashboard --from-literal=api-key=$(openssl rand -hex 24)
-kubectl create secret generic dashboard-redis-password -n k8s-dashboard --from-literal=redis-password=$(openssl rand -hex 24)
-kubectl create secret generic dashboard-super-user -n k8s-dashboard     --from-literal=password=$(openssl rand -hex 24)     --from-literal=falco-webhook-secret=$(openssl rand -hex 24)
+kubectl create secret generic dashboard-api-key -n pharos --from-literal=api-key=$(openssl rand -hex 24)
+kubectl create secret generic dashboard-redis-password -n pharos --from-literal=redis-password=$(openssl rand -hex 24)
+kubectl create secret generic dashboard-super-user -n pharos     --from-literal=password=$(openssl rand -hex 24)     --from-literal=falco-webhook-secret=$(openssl rand -hex 24)
 bash k8s/gen-tls-secret.sh          # or let setup.sh use cert-manager
 kubectl apply -k k8s/base
 ```
@@ -394,9 +394,9 @@ Defined in [`k8s/base/clusterrole.yaml`](k8s/base/clusterrole.yaml).
 Verify the service account's permissions:
 
 ```bash
-kubectl auth can-i list ippools --as=system:serviceaccount:k8s-dashboard:dashboard-sa
-kubectl auth can-i create pods --as=system:serviceaccount:k8s-dashboard:dashboard-sa
-kubectl auth can-i get pods/log --as=system:serviceaccount:k8s-dashboard:dashboard-sa
+kubectl auth can-i list ippools --as=system:serviceaccount:pharos:dashboard-sa
+kubectl auth can-i create pods --as=system:serviceaccount:pharos:dashboard-sa
+kubectl auth can-i get pods/log --as=system:serviceaccount:pharos:dashboard-sa
 ```
 
 ### Audit trail

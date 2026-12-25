@@ -24,12 +24,12 @@
 #   AI_API_KEY=my-key          enable the AI assistant (Groq by default)
 #   SUPER_USER_PASSWORD=...    use your own super-user password
 #   IMAGE_PREFIX=ghcr.io/me/   pull images from a registry instead of local
-#   NAMESPACE=k8s-dashboard    namespace to use (default: k8s-dashboard)
+#   NAMESPACE=pharos    namespace to use (default: pharos)
 # ──────────────────────────────────────────────────────────────────
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NAMESPACE="${NAMESPACE:-k8s-dashboard}"
+NAMESPACE="${NAMESPACE:-pharos}"
 HOSTNAME_ARG=""
 BUILD_IMAGES=0
 DEMO_MODE=0

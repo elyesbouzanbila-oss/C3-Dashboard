@@ -20,7 +20,7 @@ from services import session_service
 TOKEN_TTL_SECONDS = 15 * 60
 
 # Domain-separation constant for the HMAC key derivation.
-_TOKEN_PURPOSE = b"k8s-dashboard-super-user-token-v1"
+_TOKEN_PURPOSE = b"pharos-super-user-token-v1"
 
 
 def _signing_key(secret: str) -> bytes:

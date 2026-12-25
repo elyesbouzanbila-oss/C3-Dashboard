@@ -5,7 +5,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: dashboard-sa
-    namespace: k8s-dashboard
+    namespace: pharos
 roleRef:
   kind: ClusterRole
   name: dashboard-role
