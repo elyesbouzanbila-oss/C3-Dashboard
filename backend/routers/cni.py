@@ -16,6 +16,7 @@ from models.mock_data import (
     MOCK_BGP_PEERS,
     MOCK_CALICO_NODES,
     MOCK_CNI_POLICIES,
+    MOCK_CNI_POLICY_DETAILS,
     MOCK_FELIX_METRICS,
     MOCK_IPAM_BLOCKS,
     MOCK_IP_POOLS,
@@ -212,6 +213,8 @@ async def list_cni_policies(
     api_client=Depends(get_k8s_client),
 ) -> Dict[str, Any]:
     """All NetworkPolicy + GlobalNetworkPolicy, which pods/namespaces they select."""
+    if is_mock_mode():
+        return {"status": "mock", "data": MOCK_CNI_POLICIES}
     try:
         data = await calico_service.get_cni_policies(api_client)
         return {"status": "success", "data": data}
@@ -234,13 +237,14 @@ async def policy_coverage(
     default behavior.
     """
     try:
-        # Fetch pods and policies in parallel
-        from services.network_service import get_pods
+        # Fetch pods, policies and namespace labels in parallel
+        from services.network_service import get_namespace_labels, get_pods
         from services.utils import compute_policy_coverage, find_unsupported_selectors
 
-        pods, policies_raw = await asyncio.gather(
+        pods, policies_raw, namespace_labels = await asyncio.gather(
             get_pods(api_client),
             calico_service.get_cni_policies(api_client),
+            get_namespace_labels(api_client),
         )
 
         # Convert PodNetwork models to dicts
@@ -253,7 +257,7 @@ async def policy_coverage(
             for p in pods
         ]
 
-        data = compute_policy_coverage(pod_dicts, policies_raw)
+        data = compute_policy_coverage(pod_dicts, policies_raw, namespace_labels)
         response: Dict[str, Any] = {"status": "success", "data": data}
 
         # Policies whose selector syntax this analyzer can't evaluate are
@@ -285,12 +289,13 @@ async def policy_matrix(
       - ``policy_impacts`` — per-policy: selected pods + rule-by-rule breakdown
     """
     try:
-        from services.network_service import get_pods
+        from services.network_service import get_namespace_labels, get_pods
         from services.policy_engine import compute_policy_impact, compute_workload_endpoints
 
-        pods, policies = await asyncio.gather(
+        pods, policies, namespace_labels = await asyncio.gather(
             get_pods(api_client),
             calico_service.get_cni_policies_detailed(api_client),
+            get_namespace_labels(api_client),
         )
 
         pod_dicts = [
@@ -306,8 +311,8 @@ async def policy_matrix(
         ]
 
         data = {
-            "workload_endpoints": compute_workload_endpoints(pod_dicts, policies),
-            "policy_impacts": compute_policy_impact(policies, pod_dicts),
+            "workload_endpoints": compute_workload_endpoints(pod_dicts, policies, namespace_labels),
+            "policy_impacts": compute_policy_impact(policies, pod_dicts, namespace_labels),
         }
         return {"status": "success", "data": data}
     except Exception as e:
@@ -438,7 +443,7 @@ def _validated_draft(draft: PolicyDraft) -> Dict[str, Any]:
 
 
 async def _load_pods_policies(api_client):
-    """Fetch pods, detailed policies and namespace labels; demo data in mock mode."""
+    """Fetch pods, detailed policies and namespace labels from the cluster."""
     from services.network_service import get_namespace_labels, get_pods
 
     pods, policies, ns_labels = await asyncio.gather(
@@ -471,6 +476,9 @@ async def simulate_policy_endpoint(
     from services.policy_simulator import simulate_policy_change
 
     normalized = _validated_draft(draft)
+    if is_mock_mode():
+        from models.mock_data import build_mock_policy_simulation
+        return {"status": "mock", "data": build_mock_policy_simulation(normalized)}
     try:
         pods, policies, ns_labels = await _load_pods_policies(api_client)
         data = simulate_policy_change(pods, policies, normalized, namespace_labels=ns_labels)
@@ -481,6 +489,49 @@ async def simulate_policy_endpoint(
 
         return fallback_response(
             {"status": "mock", "data": build_mock_policy_simulation(normalized)},
+            {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
+        )
+
+
+class PolicyRef(BaseModel):
+    """Identity of an existing Calico policy (used to simulate removing it)."""
+
+    name: str = Field(..., min_length=1, max_length=253, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+    type: Literal["NetworkPolicy", "GlobalNetworkPolicy"] = "GlobalNetworkPolicy"
+    namespace: Optional[str] = Field(None, max_length=63, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+
+
+@router.post("/policies/simulate-removal")
+async def simulate_policy_removal_endpoint(
+    ref: PolicyRef,
+    _su=Depends(require_super_user),
+    api_client=Depends(get_k8s_client),
+) -> Dict[str, Any]:
+    """Simulate removing an existing policy (admin only, read-only): who becomes
+    exposed or covered if the policy is deleted from the cluster."""
+    from services.policy_simulator import normalize_policy, simulate_policy_removal
+
+    _validate_k8s_name(ref.name, "name")
+    if ref.namespace:
+        _validate_k8s_name(ref.namespace, "namespace")
+    if ref.type == "NetworkPolicy" and not ref.namespace:
+        raise HTTPException(status_code=400, detail="namespace is required for a NetworkPolicy")
+    if ref.type == "GlobalNetworkPolicy" and ref.namespace:
+        raise HTTPException(status_code=400, detail="namespace must be empty for a GlobalNetworkPolicy")
+    target = normalize_policy({"name": ref.name, "type": ref.type, "namespace": ref.namespace})
+    if is_mock_mode():
+        from models.mock_data import build_mock_policy_removal
+        return {"status": "mock", "data": build_mock_policy_removal(target)}
+    try:
+        pods, policies, ns_labels = await _load_pods_policies(api_client)
+        data = simulate_policy_removal(pods, policies, target, namespace_labels=ns_labels)
+        return {"status": "success", "data": data}
+    except Exception as e:
+        logger.warning(f"Policy removal simulation failed: {e}")
+        from models.mock_data import build_mock_policy_removal
+
+        return fallback_response(
+            {"status": "mock", "data": build_mock_policy_removal(target)},
             {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
         )
 
@@ -531,19 +582,17 @@ async def get_policy_draft_endpoint(
     if namespace:
         _validate_k8s_name(namespace, "namespace")
     expected_ns = namespace if type == "NetworkPolicy" else None
-    try:
-        if is_mock_mode() and api_client is None:
-            raise RuntimeError("mock mode")
-        policies = await calico_service.get_cni_policies_detailed(api_client)
-    except Exception as e:
-        if not is_mock_mode():
+    if is_mock_mode():
+        policies = MOCK_CNI_POLICY_DETAILS
+    else:
+        try:
+            policies = await calico_service.get_cni_policies_detailed(api_client)
+        except Exception as e:
             logger.warning(f"Load policy draft failed: {e}")
             return fallback_response(
                 {"status": "mock", "data": None, "error": "Policy not found in demo data"},
                 {"status": "error", "data": None, "error": "Request failed — see server logs for details"},
             )
-        from models.mock_data import MOCK_CNI_POLICY_DETAILS
-        policies = MOCK_CNI_POLICY_DETAILS
     for policy in policies:
         if (
             policy.get("name") == name
@@ -555,13 +604,9 @@ async def get_policy_draft_endpoint(
 
 
 async def _current_policies_for_baseline(api_client) -> List[Dict[str, Any]]:
-    """Current policies; mock data in mock mode; raises when live data fails."""
+    """Current policies; demo policies in mock mode; raises when live data fails."""
     if is_mock_mode():
-        try:
-            return await calico_service.get_cni_policies_detailed(api_client)
-        except Exception:
-            from models.mock_data import MOCK_CNI_POLICY_DETAILS
-            return MOCK_CNI_POLICY_DETAILS
+        return MOCK_CNI_POLICY_DETAILS
     return await calico_service.get_cni_policies_detailed(api_client)
 
 
@@ -599,38 +644,50 @@ async def delete_policy_baseline_endpoint(
 
 @router.get("/policies/drift")
 async def policy_drift_endpoint(
+    baseline_at: Optional[str] = Query(None, description="Compare with this saved snapshot (saved_at)"),
     api_client=Depends(get_k8s_client),
 ) -> Dict[str, Any]:
-    """Compare the saved policy baseline with the current policies.
+    """Compare a saved baseline snapshot with the current policies.
 
-    Read-only. Returns ``has_baseline: false`` when no baseline was saved yet.
+    Read-only. Uses the latest baseline unless ``baseline_at`` picks an older
+    snapshot from the history. Returns ``has_baseline: false`` when none was
+    saved yet.
     """
     from services import policy_baseline
     from services.policy_baseline import BaselineStoreError, compute_policy_drift
 
     try:
-        baseline = policy_baseline.load_baseline()
+        stored = policy_baseline.load_baseline()
     except BaselineStoreError as e:
         logger.warning(f"Policy baseline unreadable: {e}")
         raise HTTPException(status_code=503, detail="Policy baseline is unavailable")
 
-    if baseline is None:
+    if stored is None:
         return {
             "status": "success",
-            "data": {"has_baseline": False, "baseline": None, "drift": None},
+            "data": {"has_baseline": False, "baseline": None, "history": [], "drift": None},
         }
 
+    selected = policy_baseline.select_baseline(stored, baseline_at)
+    if selected is None:
+        raise HTTPException(status_code=404, detail="Baseline snapshot not found")
     baseline_meta = {
-        "saved_at": baseline.get("saved_at"),
-        "saved_by": baseline.get("saved_by"),
-        "policy_count": baseline.get("policy_count", len(baseline.get("policies") or [])),
+        "saved_at": selected.get("saved_at"),
+        "saved_by": selected.get("saved_by"),
+        "policy_count": selected.get("policy_count", len(selected.get("policies") or [])),
     }
+    history = policy_baseline.list_snapshots(stored)
     try:
         current = await _current_policies_for_baseline(api_client)
-        drift = compute_policy_drift(baseline.get("policies") or [], current)
+        drift = compute_policy_drift(selected.get("policies") or [], current)
         return {
             "status": "success",
-            "data": {"has_baseline": True, "baseline": baseline_meta, "drift": drift},
+            "data": {
+                "has_baseline": True,
+                "baseline": baseline_meta,
+                "history": history,
+                "drift": drift,
+            },
         }
     except Exception as e:
         logger.warning(f"Policy drift failed: {e}")

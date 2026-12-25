@@ -212,6 +212,14 @@ class TestCniPolicies:
         body = assert_ok(client.get("/api/cni/policies"), "mock")
         assert body["data"] == MOCK_CNI_POLICIES
 
+    @patch(PATCH_TARGET, new_callable=AsyncMock)
+    def test_mock_mode_returns_demo_policies_without_cluster(self, mock_fn, monkeypatch):
+        monkeypatch.setenv("K8S_MODE", "mock")
+        mock_fn.return_value = []
+        body = assert_ok(client.get("/api/cni/policies"), "mock")
+        assert body["data"] == MOCK_CNI_POLICIES
+        mock_fn.assert_not_called()
+
 
 class TestCniTopology:
     PATCH_TARGET = "services.calico_service.get_cni_topology"

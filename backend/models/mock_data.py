@@ -794,6 +794,13 @@ def build_mock_policy_simulation(draft):
     return simulate_policy_change(_mock_matrix_pod_dicts(), MOCK_CNI_POLICY_DETAILS, draft)
 
 
+def build_mock_policy_removal(target):
+    """Simulate removing a policy over the demo pods and policies."""
+    from services.policy_simulator import simulate_policy_removal
+
+    return simulate_policy_removal(_mock_matrix_pod_dicts(), MOCK_CNI_POLICY_DETAILS, target)
+
+
 def build_mock_findings(ipam_threshold: float = 80.0):
     """Build the demo findings report.
 
