@@ -6,11 +6,11 @@ import {
 import type {
   Pod, ThreatEvent, CalicoNodeStatus, BGPPeer, IPPool, IPAMBlockSummary,
   CniPolicy, CniTopologyNode, CniTopologyEdge, FelixMetrics,
-  DataSourceStatus, ApiResponse, PodCoverageItem, CoverageResponse,
+  DataSourceStatus, PodCoverageItem,
   RbacBinding, PrivilegedPod, PolicyMatrixData, UnsupportedSelectorInfo,
   AlertItem, AlertCounts, AlertsData,
 } from '../types'
-import { API_BASE_URL } from '../api'
+import { apiJson, unwrapEnvelope, type ApiBody } from '../api'
 
 const REFRESH_MS = 30_000  // 30s background refresh for core data
 const STALE_MS = 30_000    // supplementary data refetched if older than this
@@ -160,23 +160,14 @@ export function useTabSubscription(
   }, [isActive, tabId, options?.refetchOnFocus, subscribeTab])
 }
 
-// ─── Helper: fetch with retry ──────────────────────────────────
-async function fetchWithRetry(url: string, retries = 2): Promise<Response | null> {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch(url)
-      if (res.ok || attempt === retries) return res
-      await new Promise(r => setTimeout(r, 100 * 2 ** attempt))
-    } catch {
-      if (attempt === retries) return null
-      await new Promise(r => setTimeout(r, 100 * 2 ** attempt))
-    }
-  }
-  return null
-}
-
 function toStatus(status: string | undefined): DataSourceStatus {
   return status === 'success' ? 'live' : status === 'mock' ? 'mock' : 'error'
+}
+
+/** Fetch a JSON envelope endpoint, retrying transient failures like before. */
+async function fetchEnvelope<T>(path: string) {
+  const result = await apiJson<T>(path, { retries: 2 })
+  return unwrapEnvelope<T>(result, { allowMock: true, requireData: false })
 }
 
 // ─── Provider ───────────────────────────────────────────────────
@@ -247,93 +238,58 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   // ── Core data fetch (always on interval) ────────────────────
   const fetchCoreData = useCallback(async () => {
     const [podsRes, nodesRes, poolsRes, ipamRes, policiesRes, bgpRes] = await Promise.all([
-      fetchWithRetry(`${API_BASE_URL}/api/network/pods`),
-      fetchWithRetry(`${API_BASE_URL}/api/cni/nodes`),
-      fetchWithRetry(`${API_BASE_URL}/api/cni/ippools`),
-      fetchWithRetry(`${API_BASE_URL}/api/cni/ipam/utilization`),
-      fetchWithRetry(`${API_BASE_URL}/api/cni/policies`),
-      fetchWithRetry(`${API_BASE_URL}/api/cni/bgp-peers`),
+      apiJson<{ items?: Pod[] }>('/api/network/pods', { retries: 2 }),
+      fetchEnvelope<CalicoNodeStatus[]>('/api/cni/nodes'),
+      fetchEnvelope<IPPool[]>('/api/cni/ippools'),
+      fetchEnvelope<IPAMBlockSummary[]>('/api/cni/ipam/utilization'),
+      fetchEnvelope<CniPolicy[]>('/api/cni/policies'),
+      apiJson<BGPPeer[]>('/api/cni/bgp-peers', { retries: 2 }),
     ])
 
-    if (podsRes?.ok) {
-      const d = await podsRes.json()
-      setPods(d.items || [])
+    if (podsRes.ok) {
+      setPods(podsRes.body?.items || [])
     }
-    if (nodesRes?.ok) {
-      const d: ApiResponse<CalicoNodeStatus[]> = await nodesRes.json()
-      setCniNodes(d.data || [])
-      setCniNodesStatus(toStatus(d.status))
-    } else {
-      setCniNodesStatus('error')
-    }
-    if (poolsRes?.ok) {
-      const d: ApiResponse<IPPool[]> = await poolsRes.json()
-      setIpPools(d.data || [])
-      setIpPoolsStatus(toStatus(d.status))
-    } else {
-      setIpPoolsStatus('error')
-    }
-    if (ipamRes?.ok) {
-      const d: ApiResponse<IPAMBlockSummary[]> = await ipamRes.json()
-      setIpamBlocks(d.data || [])
-      setIpamStatus(toStatus(d.status))
-    } else {
-      setIpamStatus('error')
-    }
-    if (policiesRes?.ok) {
-      const d: ApiResponse<CniPolicy[]> = await policiesRes.json()
-      setCniPolicies(d.data || [])
-      setPoliciesStatus(toStatus(d.status))
-    } else {
-      setPoliciesStatus('error')
-    }
-    if (bgpRes?.ok) {
-      const d: ApiResponse<BGPPeer[]> = await bgpRes.json()
-      setBgpPeers(d.data || [])
+    setCniNodes(nodesRes.data || [])
+    setCniNodesStatus(nodesRes.source)
+    setIpPools(poolsRes.data || [])
+    setIpPoolsStatus(poolsRes.source)
+    setIpamBlocks(ipamRes.data || [])
+    setIpamStatus(ipamRes.source)
+    setCniPolicies(policiesRes.data || [])
+    setPoliciesStatus(policiesRes.source)
+    if (bgpRes.ok) {
+      setBgpPeers(bgpRes.body?.data || [])
     }
   }, [])
 
   // ── Supplementary data fetchers (per-tab) ───────────────────
   const fetchTopology = useCallback(async () => {
-    const res = await fetchWithRetry(`${API_BASE_URL}/api/cni/topology`)
-    if (res?.ok) {
-      const d: ApiResponse<{ nodes: CniTopologyNode[]; edges: CniTopologyEdge[] }> = await res.json()
-      setCniTopology(d.data || null)
-      setTopologyStatus(toStatus(d.status))
-    } else {
-      setTopologyStatus('error')
-    }
+    const env = await fetchEnvelope<{ nodes: CniTopologyNode[]; edges: CniTopologyEdge[] }>(
+      '/api/cni/topology',
+    )
+    setCniTopology(env.data || null)
+    setTopologyStatus(env.source)
   }, [])
 
   const fetchFelix = useCallback(async () => {
-    const res = await fetchWithRetry(`${API_BASE_URL}/api/cni/metrics/felix`)
-    if (res?.ok) {
-      const d: ApiResponse<FelixMetrics> = await res.json()
-      setFelixMetrics(d.data || null)
-      setFelixStatus(toStatus(d.status))
-    } else {
-      setFelixStatus('error')
-    }
+    const env = await fetchEnvelope<FelixMetrics>('/api/cni/metrics/felix')
+    setFelixMetrics(env.data || null)
+    setFelixStatus(env.source)
   }, [])
 
   const fetchCoverage = useCallback(async () => {
-    const res = await fetchWithRetry(`${API_BASE_URL}/api/cni/policies/coverage`)
-    if (res?.ok) {
-      const d: CoverageResponse = await res.json()
-      setPolicyCoverage(d.data || [])
-      setPolicyCoverageWarnings(d.unsupported_selectors || [])
+    const result = await apiJson<PodCoverageItem[]>('/api/cni/policies/coverage', { retries: 2 })
+    if (result.ok) {
+      const d = result.body as CoverageResponse | null
+      setPolicyCoverage(d?.data || [])
+      setPolicyCoverageWarnings(d?.unsupported_selectors || [])
     }
   }, [])
 
   const fetchPolicyMatrix = useCallback(async () => {
-    const res = await fetchWithRetry(`${API_BASE_URL}/api/cni/policy-matrix`)
-    if (res?.ok) {
-      const d: ApiResponse<PolicyMatrixData> = await res.json()
-      setPolicyMatrix(d.data || null)
-      setPolicyMatrixStatus(toStatus(d.status))
-    } else {
-      setPolicyMatrixStatus('error')
-    }
+    const env = await fetchEnvelope<PolicyMatrixData>('/api/cni/policy-matrix')
+    setPolicyMatrix(env.data || null)
+    setPolicyMatrixStatus(env.source)
   }, [])
 
   // The policies tab needs both coverage and the policy-matrix (endpoints + impact)
@@ -342,32 +298,22 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   }, [fetchCoverage, fetchPolicyMatrix])
 
   const fetchSecurity = useCallback(async () => {
-    const [rbacRes, privRes] = await Promise.all([
-      fetchWithRetry(`${API_BASE_URL}/api/security/rbac`),
-      fetchWithRetry(`${API_BASE_URL}/api/security/privileged-pods`),
+    const [rbacEnv, privEnv] = await Promise.all([
+      fetchEnvelope<RbacBinding[]>('/api/security/rbac'),
+      fetchEnvelope<PrivilegedPod[]>('/api/security/privileged-pods'),
     ])
-    if (rbacRes?.ok) {
-      const d: ApiResponse<RbacBinding[]> = await rbacRes.json()
-      setRbacBindings(d.data || [])
-      setRbacBindingsStatus(toStatus(d.status))
-    } else {
-      setRbacBindingsStatus('error')
-    }
-    if (privRes?.ok) {
-      const d: ApiResponse<PrivilegedPod[]> = await privRes.json()
-      setPrivilegedPods(d.data || [])
-      setPrivilegedPodsStatus(toStatus(d.status))
-    } else {
-      setPrivilegedPodsStatus('error')
-    }
+    setRbacBindings(rbacEnv.data || [])
+    setRbacBindingsStatus(rbacEnv.source)
+    setPrivilegedPods(privEnv.data || [])
+    setPrivilegedPodsStatus(privEnv.source)
   }, [])
 
   // ── Threat vault history fetcher ───────────────────────────────
   const fetchThreatHistory = useCallback(async () => {
-    const res = await fetchWithRetry(`${API_BASE_URL}/api/threats/history`)
-    if (res?.ok) {
-      const d = await res.json()
-      const newEvents = (d.events || []) as ThreatEvent[]
+    const result = await apiJson('/api/threats/history', { retries: 2 })
+    if (result.ok) {
+      const events = result.body?.events
+      const newEvents = (Array.isArray(events) ? events : []) as ThreatEvent[]
       if (newEvents.length === 0) return
 
       setThreats(prev => {
@@ -384,9 +330,9 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
   // ── Threshold alerts fetcher ───────────────────────────────────
   const fetchAlerts = useCallback(async () => {
-    const res = await fetchWithRetry(`${API_BASE_URL}/api/alerts`)
-    if (res?.ok) {
-      const d: ApiResponse<AlertsData> & { degraded?: string[] } = await res.json()
+    const result = await apiJson<AlertsData>('/api/alerts', { retries: 2 })
+    const d = result.body as (ApiBody<AlertsData> & { degraded?: string[] }) | null
+    if (result.ok && d) {
       const data = d.data
       const list = Array.isArray(data?.alerts) ? data.alerts : []
       setAlerts(list)

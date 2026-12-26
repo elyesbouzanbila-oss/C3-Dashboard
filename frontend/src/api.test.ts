@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { apiJson } from './api'
+import { apiJson, unwrapEnvelope } from './api'
 import { clearSession, getSession, saveSession } from './auth'
 
 const fetchMock = vi.fn()
@@ -65,5 +65,52 @@ describe('apiJson', () => {
     const result = await apiJson('/api/thing', { auth: true })
     expect(result.ok).toBe(false)
     expect(getSession()).toBeNull()
+  })
+
+  it('retries transient failures when retries is set', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('temporary glitch'))
+      .mockReturnValueOnce(jsonResponse({ status: 'success', data: 'ok' }))
+    const result = await apiJson<string>('/api/flaky', { retries: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result).toMatchObject({ ok: true, status: 200, error: '' })
+    expect(result.body?.data).toBe('ok')
+  })
+
+  it('retries non-ok responses until success', async () => {
+    fetchMock
+      .mockReturnValueOnce(jsonResponse({ detail: 'bad gateway' }, 502))
+      .mockReturnValueOnce(jsonResponse({ status: 'success', data: 42 }))
+    const result = await apiJson<number>('/api/retry-http', { retries: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.ok).toBe(true)
+    expect(result.body?.data).toBe(42)
+  })
+})
+
+describe('unwrapEnvelope', () => {
+  it('unwraps success and mock envelopes when allowMock is true', () => {
+    const live = unwrapEnvelope({ ok: true, status: 200, body: { status: 'success', data: { id: 1 } }, error: '' }, { allowMock: true })
+    expect(live).toEqual({ ok: true, source: 'live', data: { id: 1 }, error: '' })
+
+    const mock = unwrapEnvelope({ ok: true, status: 200, body: { status: 'mock', data: { id: 2 } }, error: '' }, { allowMock: true })
+    expect(mock).toEqual({ ok: true, source: 'mock', data: { id: 2 }, error: '' })
+  })
+
+  it('rejects mock envelopes by default', () => {
+    const res = unwrapEnvelope({ ok: true, status: 200, body: { status: 'mock', data: { id: 2 } }, error: '' }, { fallback: 'Nope' })
+    expect(res).toEqual({ ok: false, source: 'error', data: null, error: 'Nope' })
+  })
+
+  it('allows missing data when requireData is false', () => {
+    const res = unwrapEnvelope({ ok: true, status: 200, body: { status: 'success' }, error: '' }, { requireData: false })
+    expect(res).toEqual({ ok: true, source: 'live', data: null, error: '' })
+  })
+
+  it('surfaces HTTP, envelope error, detail, or fallback messages', () => {
+    expect(unwrapEnvelope({ ok: false, status: 500, body: null, error: 'Boom' }).error).toBe('Boom')
+    expect(unwrapEnvelope({ ok: false, status: 0, body: null, error: '' }, { fallback: 'Offline' }).error).toBe('Offline')
+    expect(unwrapEnvelope({ ok: true, status: 200, body: { status: 'error', error: 'Bad policy' }, error: '' }).error).toBe('Bad policy')
+    expect(unwrapEnvelope({ ok: true, status: 200, body: { status: 'error', detail: 'No cluster' }, error: '' }).error).toBe('No cluster')
   })
 })

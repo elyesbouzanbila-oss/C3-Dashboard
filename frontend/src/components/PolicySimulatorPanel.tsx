@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useDashboard, useTabSubscription } from '../context/DashboardContext'
 import { DataSourceBadge } from './DataSourceBadge'
 import { Icon } from './Icon'
-import { apiJson } from '../api'
+import { apiJson, unwrapEnvelope } from '../api'
 import type {
   DataSourceStatus,
   DriftChange,
@@ -440,12 +440,12 @@ export function PolicySimulatorPanel() {
       egress?: Array<Record<string, unknown>>
     }>(`/api/cni/policies/draft?${params.toString()}`, { auth: true })
     setBusy(null)
-    const body = result.body
-    if (!result.ok || !body || (body.status !== 'success' && body.status !== 'mock') || !body.data) {
-      setError(result.error || body?.error || 'Could not load policy draft')
+    const env = unwrapEnvelope(result, { allowMock: true, fallback: 'Could not load policy draft' })
+    if (!env.ok || !env.data) {
+      setError(env.error)
       return
     }
-    const d = body.data
+    const d = env.data
     setForm({
       name: d.name,
       type: d.type,
@@ -482,22 +482,16 @@ export function PolicySimulatorPanel() {
       method: 'POST', body: payload, auth: true,
     })
     setBusy(null)
-    const body = result.body
-    if (!result.ok) {
-      setSimResult(null)
-      setSimulatedPayload(null)
-      setError(result.error)
-      return
-    }
-    if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-      setSimResult(body.data)
+    const env = unwrapEnvelope(result, { allowMock: true, fallback: 'Simulation failed' })
+    if (env.ok && env.data) {
+      setSimResult(env.data)
       setSimulatedPayload(JSON.stringify(payload))
-      setStatus(body.status === 'mock' ? 'mock' : 'live')
-      if (body.status === 'mock') setNotice('Simulation used demo data.')
+      setStatus(env.source)
+      if (env.source === 'mock') setNotice('Simulation used demo data.')
     } else {
       setSimResult(null)
       setSimulatedPayload(null)
-      setError(body?.error || 'Simulation failed')
+      setError(env.error)
     }
   }
 
@@ -515,19 +509,15 @@ export function PolicySimulatorPanel() {
       method: 'POST', body: payload, auth: true,
     })
     setBusy(null)
-    const body = result.body
-    if (!result.ok) {
-      setError(result.error)
-      return
-    }
-    if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-      setRemovalResult(body.data)
+    const env = unwrapEnvelope(result, { allowMock: true, fallback: 'Removal simulation failed' })
+    if (env.ok && env.data) {
+      setRemovalResult(env.data)
       setSimResult(null)
       setSimulatedPayload(null)
-      setStatus(body.status === 'mock' ? 'mock' : 'live')
-      if (body.status === 'mock') setNotice('Removal simulation used demo data.')
+      setStatus(env.source)
+      if (env.source === 'mock') setNotice('Removal simulation used demo data.')
     } else {
-      setError(body?.error || 'Removal simulation failed')
+      setError(env.error)
     }
   }
 
@@ -540,17 +530,13 @@ export function PolicySimulatorPanel() {
       method: 'POST', body: formPayload, auth: true,
     })
     setBusy(null)
-    const body = result.body
-    if (!result.ok) {
-      setError(result.error)
-      return
-    }
-    if (body?.status === 'success') {
+    const env = unwrapEnvelope(result, { requireData: false, fallback: 'Apply failed' })
+    if (env.ok) {
       setNotice(`Policy "${formPayload.name}" was applied to the cluster. The apply step is in the audit log.`)
       setSimResult(null)
       setSimulatedPayload(null)
     } else {
-      setError(body?.error || 'Apply failed')
+      setError(env.error)
     }
   }
 

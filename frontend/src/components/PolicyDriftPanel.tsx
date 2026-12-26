@@ -3,7 +3,7 @@ import { useTabSubscription } from '../context/DashboardContext'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
-import { apiJson } from '../api'
+import { apiJson, unwrapEnvelope } from '../api'
 import { useSession } from '../auth'
 import type {
   DataSourceStatus,
@@ -130,20 +130,15 @@ export function PolicyDriftPanel() {
     const query = baselineAt ? `?baseline_at=${encodeURIComponent(baselineAt)}` : ''
     const result = await apiJson<PolicyDriftData>(`/api/cni/policies/drift${query}`)
     setLoading(false)
-    const body = result.body
-    if (!result.ok) {
-      setError(result.error || 'Could not load policy drift')
-      setStatus('error')
-      return
-    }
-    if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-      setData(body.data)
-      setStatus(body.status === 'mock' ? 'mock' : 'live')
+    const env = unwrapEnvelope(result, { allowMock: true, fallback: 'Could not load policy drift' })
+    if (env.ok && env.data) {
+      setData(env.data)
+      setStatus(env.source)
       setError(null)
     } else {
-      setData(null)
+      if (result.ok) setData(null)
       setStatus('error')
-      setError(body?.error || 'Could not load policy drift')
+      setError(env.error)
     }
   }, [])
 
@@ -162,11 +157,12 @@ export function PolicyDriftPanel() {
       method: 'POST', auth: true,
     })
     setBusy(null)
-    if (!result.ok || result.body?.status !== 'success' || !result.body.data) {
-      setError(result.error || result.body?.error || 'Could not save the baseline')
+    const env = unwrapEnvelope(result, { fallback: 'Could not save the baseline' })
+    if (!env.ok || !env.data) {
+      setError(env.error)
       return
     }
-    setNotice(`Baseline saved with ${result.body.data.policy_count} policies.`)
+    setNotice(`Baseline saved with ${env.data.policy_count} policies.`)
     setSelectedBaselineAt('')
     await load('')
   }
@@ -177,8 +173,9 @@ export function PolicyDriftPanel() {
     setNotice(null)
     const result = await apiJson('/api/cni/policies/baseline', { method: 'DELETE', auth: true })
     setBusy(null)
-    if (!result.ok || result.body?.status !== 'success') {
-      setError(result.error || result.body?.error || 'Could not delete the baseline')
+    const env = unwrapEnvelope(result, { requireData: false, fallback: 'Could not delete the baseline' })
+    if (!env.ok) {
+      setError(env.error)
       return
     }
     setNotice('Baseline deleted.')

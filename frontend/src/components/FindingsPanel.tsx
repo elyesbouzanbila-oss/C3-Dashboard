@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { apiJson } from '../api'
+import { apiJson, unwrapEnvelope } from '../api'
 import { useSession } from '../auth'
 import { DataSourceBadge } from './DataSourceBadge'
 import { EmptyState } from './EmptyState'
@@ -97,20 +97,15 @@ export function FindingsPanel() {
     setLoading(true)
     const result = await apiJson<FindingsReport>('/api/findings')
     setLoading(false)
-    const body = result.body
-    if (!result.ok) {
-      setError(result.error || 'Could not load findings')
-      setStatus('error')
-      return
-    }
-    if ((body?.status === 'success' || body?.status === 'mock') && body.data) {
-      setReport(body.data)
-      setStatus(body.status === 'mock' ? 'mock' : 'live')
+    const env = unwrapEnvelope(result, { allowMock: true, fallback: 'Could not load findings' })
+    if (env.ok && env.data) {
+      setReport(env.data)
+      setStatus(env.source)
       setError(null)
     } else {
-      setReport(null)
+      if (result.ok) setReport(null)
       setStatus('error')
-      setError(body?.error || 'Could not load findings')
+      setError(env.error)
     }
   }, [])
 
@@ -136,11 +131,15 @@ export function FindingsPanel() {
       auth: true,
     })
     setAckBusyId(null)
-    if (!result.ok || result.body?.status !== 'success') {
-      setError(result.error || result.body?.error || 'Could not update the finding acknowledgement.')
+    const env = unwrapEnvelope(result, {
+      requireData: false,
+      fallback: 'Could not update the finding acknowledgement.',
+    })
+    if (!env.ok) {
+      setError(env.error)
       return
     }
-    const ackData = result.body?.data
+    const ackData = env.data
     setReport(prev => prev ? {
       ...prev,
       findings: prev.findings.map(f => (
