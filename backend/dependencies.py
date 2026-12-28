@@ -72,14 +72,28 @@ async def get_connection_config() -> ConnectionConfig:
 	return ConnectionConfig.from_env()
 
 
+class _UnavailableApiClient:
+	"""Stand-in yielded when the Kubernetes API cannot be reached.
+
+	Passing None to the kubernetes_asyncio API classes makes them build a
+	default ApiClient, which opens an aiohttp ClientSession that never gets
+	closed (logged as "Unclosed client session"). This sentinel makes the
+	first API call fail instead, so handlers return the error envelope.
+	"""
+
+	def __getattr__(self, name: str):
+		raise RuntimeError("Kubernetes API unavailable")
+
+
 async def get_k8s_client(
 	connection: ConnectionConfig = Depends(get_connection_config),
 ) -> AsyncGenerator:
 	"""FastAPI dependency that yields a configured Kubernetes ApiClient.
 
-	If the Kubernetes API is unreachable, yields None instead of raising
-	HTTPException 500 — endpoint handlers then return an error status, or
-	mock data when running in opt-in demo mode (K8S_MODE=mock).
+	If the Kubernetes API is unreachable, yields an unavailable-client
+	stand-in instead of raising HTTPException 500 — endpoint handlers then
+	return an error status, or mock data when running in opt-in demo mode
+	(K8S_MODE=mock).
 
 	No longer requires X-API-Key header — the frontend no longer ships
 	the API key to the browser. In production, put the backend behind an
@@ -98,7 +112,7 @@ async def get_k8s_client(
 		logger.warning(f"Kubernetes API connection failed: {exc} — endpoints will return error responses (mock data only in K8S_MODE=mock)")
 
 	try:
-		yield api_client
+		yield api_client if api_client is not None else _UnavailableApiClient()
 	finally:
 		if api_client is not None:
 			try:
