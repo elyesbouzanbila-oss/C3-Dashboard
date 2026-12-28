@@ -28,8 +28,9 @@ export function CniTopologyPanel() {
   const [showServices, setShowServices] = useState(true)
   const [namespaceFilter, setNamespaceFilter] = useState('')
   const [nodeFilter, setNodeFilter] = useState('')
+  const [workerTypeFilter, setWorkerTypeFilter] = useState('')
 
-  const hasActiveFilters = Boolean(namespaceFilter || nodeFilter)
+  const hasActiveFilters = Boolean(namespaceFilter || nodeFilter || workerTypeFilter)
 
   const namespaceOptions = useMemo(() => {
     const set = new Set<string>()
@@ -56,12 +57,45 @@ export function CniTopologyPanel() {
     return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [pods, cniTopology])
 
+  const workerTypeOptions = useMemo(() => {
+    const set = new Set<string>()
+    for (const n of cniTopology?.nodes || []) {
+      if ((n.type || 'node') !== 'node' || n.role === 'master') continue
+      const types = n.node_types && n.node_types.length > 0 ? n.node_types : ['general']
+      for (const t of types) set.add(t)
+    }
+    const order = ['gpu', 'storage', 'general']
+    return Array.from(set).sort((a, b) => {
+      const ai = order.indexOf(a)
+      const bi = order.indexOf(b)
+      if (ai !== -1 && bi !== -1) return ai - bi
+      if (ai !== -1) return -1
+      if (bi !== -1) return 1
+      return a.localeCompare(b)
+    })
+  }, [cniTopology])
+
+  const workerTypeLabel = (t: string) =>
+    t === 'gpu' ? 'GPU' : t === 'storage' ? 'Storage' : t === 'general' ? 'General' : t
+
+  const workerTypeNodeNames = useMemo(() => {
+    const set = new Set<string>()
+    if (!workerTypeFilter) return set
+    for (const n of cniTopology?.nodes || []) {
+      if ((n.type || 'node') !== 'node' || n.role === 'master') continue
+      const types = n.node_types && n.node_types.length > 0 ? n.node_types : ['general']
+      if (types.includes(workerTypeFilter) && n.name) set.add(n.name)
+    }
+    return set
+  }, [cniTopology, workerTypeFilter])
+
   const scopedPods = useMemo(
     () => pods.filter(p =>
       (!namespaceFilter || p.namespace === namespaceFilter) &&
-      (!nodeFilter || p.node_name === nodeFilter)
+      (!nodeFilter || p.node_name === nodeFilter) &&
+      (!workerTypeFilter || (p.node_name ? workerTypeNodeNames.has(p.node_name) : false))
     ),
-    [pods, namespaceFilter, nodeFilter],
+    [pods, namespaceFilter, nodeFilter, workerTypeFilter, workerTypeNodeNames],
   )
 
   // Convert CNI topology to the format expected by Topology component.
@@ -75,6 +109,7 @@ export function CniTopologyPanel() {
 
     const hasNamespaceFilter = Boolean(namespaceFilter)
     const hasNodeFilter = Boolean(nodeFilter)
+    const hasWorkerTypeFilter = Boolean(workerTypeFilter)
     const nodeById = new Map(cniTopology.nodes.map(n => [n.id, n]))
     const isServiceId = (id: string) => {
       const n = nodeById.get(id)
@@ -93,14 +128,15 @@ export function CniTopologyPanel() {
       if (nodeType === 'pod') {
         if (hasNamespaceFilter && n.namespace !== namespaceFilter) continue
         if (hasNodeFilter && n.node_name !== nodeFilter) continue
+        if (hasWorkerTypeFilter && (!n.node_name || !workerTypeNodeNames.has(n.node_name))) continue
         includedPodIds.add(n.id)
       } else if (nodeType === 'service' && serviceAllowed(n.id)) {
-        if (!hasNodeFilter) includedServiceIds.add(n.id)
+        if (!hasNodeFilter && !hasWorkerTypeFilter) includedServiceIds.add(n.id)
       }
     }
 
-    // Under a node filter, keep only services connected to pods on that node.
-    if (hasNodeFilter) {
+    // Under a node or worker type filter, keep only services connected to included pods.
+    if (hasNodeFilter || hasWorkerTypeFilter) {
       for (const e of cniTopology.edges) {
         if (e.type === 'bgp' || e.type === 'overlay') continue
         if (includedPodIds.has(e.source) && serviceAllowed(e.target)) includedServiceIds.add(e.target)
@@ -108,13 +144,23 @@ export function CniTopologyPanel() {
       }
     }
 
-    const hostNodeNames = new Set<string>()
+    let allowedNodeNames: Set<string> | null = null
     if (hasNodeFilter) {
-      hostNodeNames.add(nodeFilter)
+      allowedNodeNames = new Set([nodeFilter])
     } else if (hasNamespaceFilter) {
+      allowedNodeNames = new Set<string>()
       for (const id of includedPodIds) {
         const pod = nodeById.get(id)
-        if (pod?.node_name) hostNodeNames.add(pod.node_name)
+        if (pod?.node_name) allowedNodeNames.add(pod.node_name)
+      }
+    }
+    if (hasWorkerTypeFilter) {
+      if (allowedNodeNames) {
+        for (const name of Array.from(allowedNodeNames)) {
+          if (!workerTypeNodeNames.has(name)) allowedNodeNames.delete(name)
+        }
+      } else {
+        allowedNodeNames = new Set(workerTypeNodeNames)
       }
     }
 
@@ -122,9 +168,7 @@ export function CniTopologyPanel() {
     for (const n of cniTopology.nodes) {
       const nodeType = n.type || 'node'
       if (nodeType !== 'node') continue
-      const includeNode = !hasNamespaceFilter && !hasNodeFilter
-        ? true
-        : hostNodeNames.has(n.name)
+      const includeNode = allowedNodeNames === null ? true : allowedNodeNames.has(n.name)
       if (includeNode) includedIds.add(n.id)
     }
 
@@ -172,7 +216,7 @@ export function CniTopologyPanel() {
     // appear only on the unfiltered map.
     for (const e of cniTopology.edges) {
       if (e.type === 'bgp') {
-        if (hasNamespaceFilter || hasNodeFilter) continue
+        if (hasNamespaceFilter || hasNodeFilter || hasWorkerTypeFilter) continue
         const edgeId = e.id || `cni-${e.source}-to-${e.target}-bgp`
         edges.push({
           id: edgeId,
@@ -212,7 +256,7 @@ export function CniTopologyPanel() {
     }
 
     return { nodes, edges }
-  }, [cniTopology, namespaceFilter, nodeFilter])
+  }, [cniTopology, namespaceFilter, nodeFilter, workerTypeFilter, workerTypeNodeNames])
 
   // ── Derive services from the filtered topology nodes ──────────
   const services = useMemo(() => adaptedTopology.nodes
@@ -370,6 +414,19 @@ export function CniTopologyPanel() {
               ))}
             </select>
           </label>
+          <label className="topology-filter">
+            <span>Worker type</span>
+            <select
+              value={workerTypeFilter}
+              onChange={e => setWorkerTypeFilter(e.target.value)}
+              aria-label="Filter topology by worker type"
+            >
+              <option value="">All worker types</option>
+              {workerTypeOptions.map(t => (
+                <option key={t} value={t}>{workerTypeLabel(t)}</option>
+              ))}
+            </select>
+          </label>
           {hasActiveFilters && (
             <button
               type="button"
@@ -377,6 +434,7 @@ export function CniTopologyPanel() {
               onClick={() => {
                 setNamespaceFilter('')
                 setNodeFilter('')
+                setWorkerTypeFilter('')
               }}
             >
               Clear filters
@@ -434,7 +492,7 @@ export function CniTopologyPanel() {
             icon={<Icon name="network" size={48} />}
             message={hasActiveFilters ? 'No topology data matches the current filters' : 'No topology data available'}
             submessage={hasActiveFilters
-              ? 'Clear a filter or choose another namespace or node.'
+              ? 'Clear a filter or choose another namespace, node or worker type.'
               : 'Ensure Calico is configured and the backend can access the K8s API.'}
           />
         ) : (
