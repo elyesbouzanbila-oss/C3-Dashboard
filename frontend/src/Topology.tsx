@@ -114,6 +114,10 @@ function getNodeTypeLabel(node: TopologyNode): string {
   return `${types.map(t => t === 'general' ? 'GENERAL' : t.toUpperCase()).join(' + ')} WORKER`
 }
 
+function isHybridNode(node: TopologyNode): boolean {
+  return Boolean(node.node_types?.includes('gpu') && node.node_types?.includes('storage'))
+}
+
 function getServiceExposure(node: TopologyNode): ServiceExposure | null {
   const type = (node.service_type || 'ClusterIP').trim()
   const normalized = type.toLowerCase()
@@ -370,6 +374,9 @@ export function Topology({ nodes, edges }: TopologyProps) {
   const masterNodes = useMemo(() => clusterNodes.filter(node => node.role === 'master'), [clusterNodes])
   const workerNodes = useMemo(() => clusterNodes.filter(node => node.role === 'worker'), [clusterNodes])
   const offlineNodes = useMemo(() => clusterNodes.filter(node => node.ready === false), [clusterNodes])
+  const hasGpuNodes = clusterNodes.some(node => node.role !== 'master' && node.node_types?.includes('gpu') && !isHybridNode(node))
+  const hasStorageNodes = clusterNodes.some(node => node.role !== 'master' && node.node_types?.includes('storage') && !isHybridNode(node))
+  const hasHybridNodes = clusterNodes.some(node => node.role !== 'master' && isHybridNode(node))
 
   const { podsByNodeName, orphanPods } = useMemo(() => {
     const validNodeNames = new Set(clusterNodes.map(node => node.name))
@@ -879,6 +886,9 @@ export function Topology({ nodes, edges }: TopologyProps) {
                 const nodePods = podsByNodeName.get(node.name) ?? []
                 const isMaster = node.role === 'master'
                 const isOffline = node.ready === false
+                const isHybrid = !isMaster && isHybridNode(node)
+                const isGpu = !isMaster && !isHybrid && Boolean(node.node_types?.includes('gpu'))
+                const isStorage = !isMaster && !isHybrid && Boolean(node.node_types?.includes('storage'))
                 const selected = selectedId === node.id
                 const focused = focusId === node.id
                 const dimmed = Boolean(focusId) &&
@@ -892,8 +902,9 @@ export function Topology({ nodes, edges }: TopologyProps) {
                     className={cx(
                       'topology-node-card',
                       isMaster ? 'is-master' : 'is-worker',
-                      node.node_types?.includes('gpu') && 'is-gpu',
-                      node.node_types?.includes('storage') && 'is-storage',
+                      isGpu && 'is-gpu',
+                      isStorage && 'is-storage',
+                      isHybrid && 'is-hybrid',
                       isOffline && 'is-offline',
                       selected && 'is-selected',
                       focused && 'is-focused',
@@ -1172,6 +1183,24 @@ export function Topology({ nodes, edges }: TopologyProps) {
               <span className="topology-legend-node topology-legend-node--worker" aria-hidden="true" />
               Worker
             </span>
+            {hasGpuNodes && (
+              <span className="topology-legend-item">
+                <span className="topology-legend-node topology-legend-node--gpu" aria-hidden="true" />
+                GPU
+              </span>
+            )}
+            {hasStorageNodes && (
+              <span className="topology-legend-item">
+                <span className="topology-legend-node topology-legend-node--storage" aria-hidden="true" />
+                Storage
+              </span>
+            )}
+            {hasHybridNodes && (
+              <span className="topology-legend-item">
+                <span className="topology-legend-node topology-legend-node--hybrid" aria-hidden="true" />
+                Hybrid
+              </span>
+            )}
             <span className="topology-legend-item">
               <span className="topology-legend-line topology-legend-line--service" aria-hidden="true" />
               Pod → Service

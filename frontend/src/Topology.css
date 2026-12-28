@@ -13,6 +13,12 @@
   --topo-amber: #FBBF24;
   --topo-cyan-rgb: 34, 211, 238;
   --topo-cyan: #22D3EE;
+  --topo-gpu-rgb: 242, 112, 79;
+  --topo-gpu: #f2704f;
+  --topo-storage-rgb: 61, 220, 151;
+  --topo-storage: #3ddc97;
+  --topo-hybrid-rgb: 168, 85, 247;
+  --topo-hybrid: #a855f7;
   --topo-grid-rgb: 148, 163, 184;
   --topo-service-bg: #141b36;
   --topo-service-bg-hover: #1b2340;
@@ -40,6 +46,12 @@
   --topo-amber: #fabd2f;
   --topo-cyan-rgb: 142, 192, 124;
   --topo-cyan: #8ec07c;
+  --topo-gpu-rgb: 254, 128, 25;
+  --topo-gpu: #fe8019;
+  --topo-storage-rgb: 184, 187, 38;
+  --topo-storage: #b8bb26;
+  --topo-hybrid-rgb: 142, 192, 124;
+  --topo-hybrid: #8ec07c;
   --topo-grid-rgb: 146, 131, 116;
   --topo-service-bg: #32302f;
   --topo-service-bg-hover: #3c3836;
@@ -104,7 +116,7 @@
 
 .master-dot { background-color: var(--topo-master); }
 .worker-dot { background-color: var(--topo-worker); }
-.pod-dot { background-color: var(--success); }
+.pod-dot { background-color: var(--topo-storage); }
 .service-dot { background-color: var(--topo-service); }
 
 .edge-dot {
@@ -431,6 +443,18 @@
   border-left-color: var(--topo-master);
 }
 
+.topology-node-card.is-gpu {
+  border-left-color: var(--topo-gpu);
+}
+
+.topology-node-card.is-storage {
+  border-left-color: var(--topo-storage);
+}
+
+.topology-node-card.is-hybrid {
+  border-left-color: var(--topo-hybrid);
+}
+
 .topology-node-card.is-unassigned {
   border-left-color: var(--text-tertiary);
   cursor: default;
@@ -451,6 +475,18 @@
 
 .topology-node-card.is-worker:hover {
   border-left-color: var(--topo-worker);
+}
+
+.topology-node-card.is-gpu:hover {
+  border-left-color: var(--topo-gpu);
+}
+
+.topology-node-card.is-storage:hover {
+  border-left-color: var(--topo-storage);
+}
+
+.topology-node-card.is-hybrid:hover {
+  border-left-color: var(--topo-hybrid);
 }
 
 .topology-node-card.is-focused {
@@ -510,11 +546,27 @@
   box-shadow: 0 0 8px rgba(var(--topo-master-rgb), 0.45);
 }
 
+.topology-node-card.is-gpu .topology-node-indicator {
+  background: var(--topo-gpu);
+  box-shadow: 0 0 8px rgba(var(--topo-gpu-rgb), 0.45);
+}
+
+.topology-node-card.is-storage .topology-node-indicator {
+  background: var(--topo-storage);
+  box-shadow: 0 0 8px rgba(var(--topo-storage-rgb), 0.45);
+}
+
+.topology-node-card.is-hybrid .topology-node-indicator {
+  background: var(--topo-hybrid);
+  box-shadow: 0 0 8px rgba(var(--topo-hybrid-rgb), 0.45);
+}
+
 .topology-node-card.is-unassigned .topology-node-indicator {
   background: var(--text-tertiary);
   box-shadow: none;
 }
 
+.topology-node-card.is-offline .topology-node-indicator,
 .topology-node-indicator.is-offline {
   background: var(--danger);
   box-shadow: 0 0 8px rgba(var(--danger-rgb), 0.5);
@@ -567,15 +619,21 @@
 }
 
 .topology-node-card.is-gpu .topology-node-role {
-  color: var(--warning);
-  background: rgba(var(--warning-rgb), 0.1);
-  border-color: rgba(var(--warning-rgb), 0.28);
+  color: var(--topo-gpu);
+  background: rgba(var(--topo-gpu-rgb), 0.1);
+  border-color: rgba(var(--topo-gpu-rgb), 0.28);
 }
 
 .topology-node-card.is-storage .topology-node-role {
-  color: var(--info);
-  background: rgba(var(--info-rgb), 0.1);
-  border-color: rgba(var(--info-rgb), 0.28);
+  color: var(--topo-storage);
+  background: rgba(var(--topo-storage-rgb), 0.1);
+  border-color: rgba(var(--topo-storage-rgb), 0.28);
+}
+
+.topology-node-card.is-hybrid .topology-node-role {
+  color: var(--topo-hybrid);
+  background: rgba(var(--topo-hybrid-rgb), 0.1);
+  border-color: rgba(var(--topo-hybrid-rgb), 0.28);
 }
 
 .topology-node-card.is-offline .topology-node-role {
@@ -973,6 +1031,21 @@
 .topology-legend-node--worker {
   background: rgba(var(--topo-worker-rgb), 0.2);
   border-color: rgba(var(--topo-worker-rgb), 0.55);
+}
+
+.topology-legend-node--gpu {
+  background: rgba(var(--topo-gpu-rgb), 0.2);
+  border-color: rgba(var(--topo-gpu-rgb), 0.55);
+}
+
+.topology-legend-node--storage {
+  background: rgba(var(--topo-storage-rgb), 0.2);
+  border-color: rgba(var(--topo-storage-rgb), 0.55);
+}
+
+.topology-legend-node--hybrid {
+  background: rgba(var(--topo-hybrid-rgb), 0.2);
+  border-color: rgba(var(--topo-hybrid-rgb), 0.55);
 }
 
 .topology-legend-line {
