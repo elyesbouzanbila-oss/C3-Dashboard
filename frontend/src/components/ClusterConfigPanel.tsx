@@ -968,10 +968,13 @@ export function ClusterConfigPanel() {
           <EmptyState icon={<Icon name="server" size={32} />} message="No node data" submessage="" />
         ) : (
           <div className="storage-table-wrapper">
-            <table className="storage-table"><thead><tr><th>Name</th><th>Role</th><th>IP</th><th>Status</th><th>Scheduling</th><th>Version</th><th>Actions</th></tr></thead>
+            <table className="storage-table"><thead><tr><th>Name</th><th>Role</th><th>Type</th><th>IP</th><th>Status</th><th>Scheduling</th><th>Version</th><th>Actions</th></tr></thead>
               <tbody>{k8sNodes.map(n => (
                 <tr key={n.name}><td className="cell-mono">{n.name}</td>
                   <td><span className="badge badge-muted" style={{color:n.role==='master'?'var(--purple)':'var(--info)',borderColor:n.role==='master'?'rgba(var(--purple-rgb),0.3)':'rgba(var(--info-rgb),0.3)'}}>{n.role}</span></td>
+                  <td>{n.role === 'master' ? '—' : (n.node_types && n.node_types.length > 0 ? n.node_types : ['general']).map(t => (
+                    <span key={t} className="badge badge-muted" style={{marginRight:4, color:t==='gpu'?'var(--warning)':t==='storage'?'var(--success)':'var(--text-secondary)'}}>{t}</span>
+                  ))}</td>
                   <td className="cell-mono">{n.ip}</td>
                   <td>{n.ready ? <span className="badge badge-success">Ready</span> : <span className="badge badge-muted" style={{color:'var(--danger)',borderColor:'rgba(var(--danger-rgb),0.3)'}}>Not Ready</span>}</td>
                   <td>{n.unschedulable ? <span className="badge badge-warning">Cordoned</span> : <span className="badge badge-success">Schedulable</span>}</td>

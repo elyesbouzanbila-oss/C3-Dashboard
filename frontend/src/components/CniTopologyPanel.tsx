@@ -138,6 +138,7 @@ export function CniTopologyPanel() {
           type: 'node' as const,
           name: n.name,
           role: (n.role as 'master' | 'worker') || 'worker',
+          node_types: n.node_types || undefined,
           ip: n.ip || undefined,
           ready: n.ready ?? true,
         })

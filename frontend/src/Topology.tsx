@@ -13,6 +13,7 @@ interface TopologyNode {
   labels?: Record<string, string>
   node_name?: string
   role?: 'master' | 'worker'
+  node_types?: string[]
   node_ip?: string
   capacity?: Record<string, string>
   ready?: boolean
@@ -105,6 +106,12 @@ function classifyEdge(edge: TopologyEdge, nodesById: Map<string, TopologyNode>):
   if (sourceType === 'node' && targetType === 'node') return 'overlay'
   if (edge.source.startsWith('bgp:') || edge.target.startsWith('bgp:')) return 'bgp'
   return 'service'
+}
+
+function getNodeTypeLabel(node: TopologyNode): string {
+  if (node.role === 'master') return 'CONTROL PLANE'
+  const types = node.node_types && node.node_types.length > 0 ? node.node_types : ['general']
+  return `${types.map(t => t === 'general' ? 'GENERAL' : t.toUpperCase()).join(' + ')} WORKER`
 }
 
 function getServiceExposure(node: TopologyNode): ServiceExposure | null {
@@ -542,7 +549,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
           serviceLinks++
         }
       }
-      chips.push(item.role === 'master' ? 'Control plane' : 'Worker')
+      chips.push(getNodeTypeLabel(item))
       chips.push(item.ready === false ? 'Offline' : 'Ready')
       if (item.ip) chips.push(`IP ${item.ip}`)
       chips.push(`${nodePods.length} pod${nodePods.length === 1 ? '' : 's'}`)
@@ -885,6 +892,8 @@ export function Topology({ nodes, edges }: TopologyProps) {
                     className={cx(
                       'topology-node-card',
                       isMaster ? 'is-master' : 'is-worker',
+                      node.node_types?.includes('gpu') && 'is-gpu',
+                      node.node_types?.includes('storage') && 'is-storage',
                       isOffline && 'is-offline',
                       selected && 'is-selected',
                       focused && 'is-focused',
@@ -894,7 +903,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
                     role="button"
                     tabIndex={0}
                     aria-pressed={selected}
-                    aria-label={`${isMaster ? 'Control plane' : 'Worker'} node ${node.name}${node.ip ? `, IP ${node.ip}` : ''}, ${nodePods.length} pods`}
+                    aria-label={`${getNodeTypeLabel(node)} node ${node.name}${node.ip ? `, IP ${node.ip}` : ''}, ${nodePods.length} pods`}
                     onClick={(event) => {
                       event.stopPropagation()
                       handleSelect(node.id)
@@ -933,7 +942,7 @@ export function Topology({ nodes, edges }: TopologyProps) {
                         </div>
                       </div>
                       <span className="topology-node-role">
-                        {isOffline ? 'OFFLINE' : isMaster ? 'CONTROL PLANE' : 'WORKER'}
+                        {isOffline ? 'OFFLINE' : getNodeTypeLabel(node)}
                       </span>
                     </div>
 

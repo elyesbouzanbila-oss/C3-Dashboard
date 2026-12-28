@@ -2,6 +2,7 @@ from kubernetes_asyncio import client as k8s_client
 from models.network import PodNetwork, TopologyNode, TopologyEdge, TopologyResponse
 
 from services.utils import label_selector_matches
+from services.node_types import get_node_role, get_node_types
 
 async def get_pods(api_client) -> list[PodNetwork]:
     v1 = k8s_client.CoreV1Api(api_client)
@@ -53,10 +54,7 @@ async def get_topology(api_client) -> TopologyResponse:
     # Add cluster nodes
     for n in node_list.items:
         labels = n.metadata.labels or {}
-        role = "worker"
-        if "node-role.kubernetes.io/control-plane" in labels or \
-           "node-role.kubernetes.io/master" in labels:
-            role = "master"
+        role = get_node_role(labels)
 
         ip = None
         for addr in n.status.addresses or []:
@@ -69,6 +67,7 @@ async def get_topology(api_client) -> TopologyResponse:
             type="node",
             name=n.metadata.name,
             role=role,
+            node_types=get_node_types(labels, getattr(n.status, "capacity", None)),
             ip=ip,
             capacity={
                 "cpu": str(n.status.capacity.get("cpu", "")),

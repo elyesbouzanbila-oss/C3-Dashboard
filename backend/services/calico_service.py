@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from collections import defaultdict
 from datetime import datetime, timezone
 from kubernetes_asyncio import client as k8s_client
+from services.node_types import get_node_role, get_node_types
 
 # Calico CRD API group and version (Tigera operator installation)
 CALICO_GROUP = "projectcalico.org"
@@ -566,10 +567,7 @@ async def get_cni_topology(api_client) -> Dict[str, Any]:
     # Cluster nodes
     for n in node_list.items:
         labels = n.metadata.labels or {}
-        role = "worker"
-        if "node-role.kubernetes.io/control-plane" in labels or \
-           "node-role.kubernetes.io/master" in labels:
-            role = "master"
+        role = get_node_role(labels)
 
         ip = None
         for addr in n.status.addresses or []:
@@ -589,6 +587,7 @@ async def get_cni_topology(api_client) -> Dict[str, Any]:
             "type": "node",
             "name": n.metadata.name,
             "role": role,
+            "node_types": get_node_types(labels, getattr(n.status, "capacity", None)),
             "ip": ip,
             "ready": ready,
         })

@@ -566,6 +566,18 @@
   border-color: rgba(var(--topo-master-rgb), 0.25);
 }
 
+.topology-node-card.is-gpu .topology-node-role {
+  color: var(--warning);
+  background: rgba(var(--warning-rgb), 0.1);
+  border-color: rgba(var(--warning-rgb), 0.28);
+}
+
+.topology-node-card.is-storage .topology-node-role {
+  color: var(--info);
+  background: rgba(var(--info-rgb), 0.1);
+  border-color: rgba(var(--info-rgb), 0.28);
+}
+
 .topology-node-card.is-offline .topology-node-role {
   color: var(--danger);
   background: rgba(var(--danger-rgb), 0.1);

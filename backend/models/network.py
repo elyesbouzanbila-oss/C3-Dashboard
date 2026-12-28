@@ -19,6 +19,7 @@ class TopologyNode(BaseModel):
     labels: Optional[Dict[str, str]] = None
     node_name: Optional[str] = None
     role: Optional[Literal["master", "worker"]] = None
+    node_types: Optional[List[str]] = None
     capacity: Optional[Dict[str, str]] = None
     ports: Optional[str] = None
 

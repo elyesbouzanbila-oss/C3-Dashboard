@@ -14,6 +14,7 @@ MOCK_NODES = [
     {
         "name": "master-1",
         "role": "master",
+        "node_types": ["control-plane"],
         "ip": "192.168.1.10",
         "kubelet_version": "v1.28.2",
         "os_image": "Ubuntu 22.04 LTS",
@@ -23,6 +24,7 @@ MOCK_NODES = [
     {
         "name": "worker-1",
         "role": "worker",
+        "node_types": ["general"],
         "ip": "192.168.1.20",
         "kubelet_version": "v1.28.2",
         "os_image": "Ubuntu 22.04 LTS",
@@ -32,11 +34,32 @@ MOCK_NODES = [
     {
         "name": "worker-2",
         "role": "worker",
+        "node_types": ["storage"],
         "ip": "192.168.1.21",
         "kubelet_version": "v1.28.2",
         "os_image": "Ubuntu 22.04 LTS",
         "capacity": {"cpu": "8", "memory": "32Gi"},
         "ready": False
+    },
+    {
+        "name": "gpu-worker-1",
+        "role": "worker",
+        "node_types": ["gpu"],
+        "ip": "192.168.1.22",
+        "kubelet_version": "v1.28.2",
+        "os_image": "Ubuntu 22.04 LTS",
+        "capacity": {"cpu": "16", "memory": "64Gi", "nvidia.com/gpu": "2"},
+        "ready": True
+    },
+    {
+        "name": "hybrid-worker-1",
+        "role": "worker",
+        "node_types": ["gpu", "storage"],
+        "ip": "192.168.1.23",
+        "kubelet_version": "v1.28.2",
+        "os_image": "Ubuntu 22.04 LTS",
+        "capacity": {"cpu": "16", "memory": "64Gi", "nvidia.com/gpu": "1"},
+        "ready": True
     }
 ]
 
@@ -170,6 +193,36 @@ MOCK_PODS = [
                 "name": "prometheus",
                 "image": "prom/prometheus:latest",
                 "ports": [{"containerPort": 9090, "protocol": "TCP", "name": "http"}]
+            }
+        ]
+    },
+    {
+        "name": "ml-trainer-1",
+        "namespace": "production",
+        "pod_ip": "10.244.1.40",
+        "node_name": "gpu-worker-1",
+        "phase": "Running",
+        "labels": {"app": "ml-trainer", "workload": "gpu"},
+        "containers": [
+            {
+                "name": "trainer",
+                "image": "pytorch/pytorch:2.4.0-cuda12.1-cudnn8-runtime",
+                "ports": [{"containerPort": 8080, "protocol": "TCP", "name": "http"}]
+            }
+        ]
+    },
+    {
+        "name": "minio-0",
+        "namespace": "production",
+        "pod_ip": "10.244.1.50",
+        "node_name": "worker-2",
+        "phase": "Running",
+        "labels": {"app": "minio"},
+        "containers": [
+            {
+                "name": "minio",
+                "image": "minio/minio:latest",
+                "ports": [{"containerPort": 9000, "protocol": "TCP", "name": "api"}]
             }
         ]
     }
@@ -403,6 +456,22 @@ MOCK_CALICO_NODES = [
         "ip": "192.168.1.21",
         "uptime_seconds": 3600 * 3,  # 3 hours
         "last_reported": "2025-07-03T09:00:00Z"
+    },
+    {
+        "node": "gpu-worker-1",
+        "felix_ready": True,
+        "bird_ready": True,
+        "ip": "192.168.1.22",
+        "uptime_seconds": 86400 * 2,
+        "last_reported": "2025-07-03T12:00:00Z"
+    },
+    {
+        "node": "hybrid-worker-1",
+        "felix_ready": True,
+        "bird_ready": True,
+        "ip": "192.168.1.23",
+        "uptime_seconds": 86400,
+        "last_reported": "2025-07-03T12:00:00Z"
     }
 ]
 
@@ -888,6 +957,7 @@ def build_mock_topology():
             "type": "node",
             "name": n["name"],
             "role": n["role"],
+            "node_types": n.get("node_types", []),
             "ip": n["ip"],
             "kubelet_version": n.get("kubelet_version"),
             "os_image": n.get("os_image"),

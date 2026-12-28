@@ -31,6 +31,7 @@ export interface TopologyNode {
   labels?: Record<string, string>
   node_name?: string
   role?: 'master' | 'worker'
+  node_types?: string[]
   capacity?: Record<string, string>
   ready?: boolean
   ports?: string | null
@@ -201,6 +202,7 @@ export interface CniTopologyNode {
   type?: 'node' | 'pod' | 'service'
   name: string
   role?: string | null
+  node_types?: string[] | null
   ip?: string | null
   namespace?: string | null
   labels?: Record<string, string> | null
@@ -400,6 +402,7 @@ export interface K8sDeployment {
 export interface K8sNode {
   name: string
   role: string
+  node_types?: string[]
   ip: string
   ready: boolean
   unschedulable: boolean

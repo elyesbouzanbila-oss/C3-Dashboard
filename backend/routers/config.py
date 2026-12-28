@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from dependencies import get_k8s_client, fallback_response, real_client_ip
 from routers.auth import LOGIN_LIMIT, LOGIN_LIMIT_SCOPE, login_limiter, _token_meta
 from services import config_service, calico_service, auth_service
+from services.node_types import get_node_role, get_node_types
 from services.audit_service import get_audit_log, log_audit
 from services.logging_service import get_logger
 from models.mock_data import MOCK_IP_POOLS, MOCK_BGP_PEERS
@@ -499,17 +500,20 @@ async def list_cluster_nodes(api_client=Depends(get_k8s_client)) -> Dict[str, An
             for c in n.status.conditions or []:
                 if c.type == "Ready": ready = c.status == "True"; break
             labels = n.metadata.labels or {}
-            role = "worker"
-            if "node-role.kubernetes.io/control-plane" in labels or "node-role.kubernetes.io/master" in labels:
-                role = "master"
+            role = get_node_role(labels)
+            node_types = get_node_types(labels, getattr(n.status, "capacity", None))
             ip = ""
             for addr in n.status.addresses or []:
                 if addr.type == "InternalIP": ip = addr.address; break
-            data.append({"name": n.metadata.name, "role": role, "ip": ip, "ready": ready, "unschedulable": n.spec.unschedulable or False, "kubelet_version": n.status.node_info.kubelet_version if n.status.node_info else "", "os_image": n.status.node_info.os_image if n.status.node_info else ""})
+            data.append({"name": n.metadata.name, "role": role, "node_types": node_types, "ip": ip, "ready": ready, "unschedulable": n.spec.unschedulable or False, "kubelet_version": n.status.node_info.kubelet_version if n.status.node_info else "", "os_image": n.status.node_info.os_image if n.status.node_info else ""})
         return {"status": "success", "data": data}
     except Exception as e:
         logger.warning(f"List nodes failed: {e}")
-        return {"status": "error", "data": []}
+        from models.mock_data import MOCK_NODES
+        return fallback_response(
+            {"status": "mock", "data": MOCK_NODES},
+            {"status": "error", "data": []},
+        )
 
 
 def _fmt_svc_ports(ports) -> str:

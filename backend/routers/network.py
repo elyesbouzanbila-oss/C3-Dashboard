@@ -5,6 +5,7 @@ from connection.models import ConnectionConfig
 from dependencies import get_k8s_client, get_connection_config, fallback_response
 from models.mock_data import MOCK_PODS as _MOCK_PODS, build_mock_topology
 from services.logging_service import get_logger
+from services.node_types import get_node_role, get_node_types
 
 logger = get_logger(__name__)
 
@@ -86,10 +87,7 @@ async def get_topology(
 			name = n.metadata.name
 			# Determine role from labels
 			labels = n.metadata.labels or {}
-			role = "worker"
-			if "node-role.kubernetes.io/control-plane" in labels or \
-			   "node-role.kubernetes.io/master" in labels:
-				role = "master"
+			role = get_node_role(labels)
 			node_name_to_role[name] = role
 
 			# Get internal IP
@@ -111,6 +109,7 @@ async def get_topology(
 				"type": "node",
 				"name": name,
 				"role": role,
+				"node_types": get_node_types(labels, getattr(n.status, "capacity", None)),
 				"ip": ip,
 				"ready": ready,
 				"capacity": {
