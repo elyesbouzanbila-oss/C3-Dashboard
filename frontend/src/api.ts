@@ -64,16 +64,21 @@ export async function apiJson<T = unknown>(
   if (Object.keys(headers).length > 0) init.headers = headers
   if (body !== undefined) init.body = JSON.stringify(body)
 
-  let res: Response | null = null
-  let lastError: unknown = null
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     try {
-      res = await fetch(`${API_BASE_URL}${path}`, init)
-      if (res.ok || attempt === retries) break
-      await new Promise(r => setTimeout(r, 100 * 2 ** attempt))
+      const res = await fetch(`${API_BASE_URL}${path}`, init)
+      if (res.ok || attempt >= retries) {
+        if (auth) handleAuthFailure(res)
+        const parsed = await res.json().catch(() => null)
+        return {
+          ok: res.ok,
+          status: res.status,
+          body: parsed as ApiBody<T> | null,
+          error: res.ok ? '' : apiErrorMessage(parsed, res.status),
+        }
+      }
     } catch (e) {
-      lastError = e
-      if (attempt === retries) {
+      if (attempt >= retries) {
         return {
           ok: false,
           status: 0,
@@ -81,24 +86,8 @@ export async function apiJson<T = unknown>(
           error: e instanceof Error ? e.message : 'Network error',
         }
       }
-      await new Promise(r => setTimeout(r, 100 * 2 ** attempt))
     }
-  }
-  if (!res) {
-    return {
-      ok: false,
-      status: 0,
-      body: null,
-      error: lastError instanceof Error ? lastError.message : 'Network error',
-    }
-  }
-  if (auth) handleAuthFailure(res)
-  const parsed = await res.json().catch(() => null)
-  return {
-    ok: res.ok,
-    status: res.status,
-    body: parsed as ApiBody<T> | null,
-    error: res.ok ? '' : apiErrorMessage(parsed, res.status),
+    await new Promise(r => setTimeout(r, 100 * 2 ** attempt))
   }
 }
 

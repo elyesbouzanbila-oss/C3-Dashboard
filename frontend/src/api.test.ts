@@ -86,6 +86,29 @@ describe('apiJson', () => {
     expect(result.ok).toBe(true)
     expect(result.body?.data).toBe(42)
   })
+
+  it('returns the last HTTP error after retries are exhausted', async () => {
+    fetchMock
+      .mockReturnValueOnce(jsonResponse({ detail: 'bad gateway' }, 502))
+      .mockReturnValueOnce(jsonResponse({ detail: 'service unavailable' }, 503))
+    const result = await apiJson('/api/always-down', { retries: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result).toMatchObject({
+      ok: false,
+      status: 503,
+      body: { detail: 'service unavailable' },
+      error: 'service unavailable',
+    })
+  })
+
+  it('returns the last network error after retries are exhausted', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('first failure'))
+      .mockRejectedValueOnce(new Error('second failure'))
+    const result = await apiJson('/api/offline', { retries: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result).toMatchObject({ ok: false, status: 0, body: null, error: 'second failure' })
+  })
 })
 
 describe('unwrapEnvelope', () => {
